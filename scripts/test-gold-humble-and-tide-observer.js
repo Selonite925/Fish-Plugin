@@ -24,9 +24,33 @@ Math.random = () => 0.99;
 try {
   const baitResult = plugin.consumeShopBait(userData);
   assert.equal(baitResult.bonus, BAIT_CATALOG.special_bait.catchRateBonus * goldRod.externalModifierMultiplier);
+  assert.equal(baitResult.baitId, 'special_bait');
 } finally {
   Math.random = oldRandom;
 }
+
+const emptyBaitUser = createDefaultUserData();
+emptyBaitUser.equippedBait = 'festival_zongzi_bait';
+emptyBaitUser.baitInventory.festival_zongzi_bait = 0;
+assert.equal(plugin.consumeShopBait(emptyBaitUser).baitId, 'plain');
+
+const duanwuFish = fishTypes['？'].find(item => item.name === '端午𩽾𩾌');
+const duanwuUser = createDefaultUserData();
+const duanwuContext = {
+  id: 'pond',
+  fishTypes: { '？': [duanwuFish] },
+  rarityWeights: { '？': 1 },
+  influence: { rarityBias: {}, catchRateBonus: 0 }
+};
+const duanwuCatch = plugin.catchFish(
+  duanwuUser,
+  {},
+  { id: 'festival_zongzi_bait' },
+  duanwuContext,
+  null,
+  { date: '2026-06-20', targets: [] }
+);
+assert.equal(duanwuCatch?.name, '端午𩽾𩾌');
 
 const worldCupPool = fishTypes.common.filter(fish => fish.seasonal?.eventId === 'world_cup_2026');
 const survey = selectTideObserverSurvey(tideObserver, createDefaultUserData(), worldCupPool, {

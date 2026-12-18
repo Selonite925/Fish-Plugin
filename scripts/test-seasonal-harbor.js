@@ -26,7 +26,9 @@ import {
   normalizeHarborStates
 } from '../lib/harbor.js';
 import {
+  clearHarborDonationResourceSaved,
   commitHarborDonation,
+  markHarborDonationResourceSaved,
   prepareHarborCoinDonation,
   prepareHarborFishDonation,
   recoverPendingHarborDonations
@@ -222,6 +224,42 @@ assert.equal(recoveredCoinSummary.applied, 1);
 assert.equal(recoveredCoinSummary.cancelled, 0);
 assert.equal(recoveredCoinWorld.harbors['group-tx-coins'].constructionPoints, 2000);
 assert.equal(recoverPendingHarborDonations(recoveredCoinWorld, recoveredCoinData).changed, false);
+
+const receiptCoinWorld = {};
+const receiptCoinData = { 'user-1': { coins: 9123, fishTank: [] } };
+const receiptCoinTransaction = prepareHarborCoinDonation(receiptCoinWorld, {
+  groupId: 'group-tx-receipt',
+  userId: 'user-1',
+  amount: 2000,
+  balanceBefore: 5000
+});
+markHarborDonationResourceSaved(receiptCoinData['user-1'], receiptCoinTransaction.id);
+const receiptCoinSummary = recoverPendingHarborDonations(receiptCoinWorld, receiptCoinData);
+assert.equal(receiptCoinSummary.applied, 1);
+assert.equal(receiptCoinSummary.fishDataChanged, true);
+assert.equal(receiptCoinWorld.harbors['group-tx-receipt'].constructionPoints, 2000);
+assert.deepEqual(receiptCoinData['user-1'].pendingHarborDonationIds, []);
+
+const deferredReceiptWorld = {};
+const deferredReceiptData = { 'user-1': { coins: 9123, fishTank: [] } };
+const deferredReceiptTransaction = prepareHarborCoinDonation(deferredReceiptWorld, {
+  groupId: 'group-tx-deferred-receipt',
+  userId: 'user-1',
+  amount: 2000,
+  balanceBefore: 5000
+});
+markHarborDonationResourceSaved(deferredReceiptData['user-1'], deferredReceiptTransaction.id);
+const deferredReceiptSummary = recoverPendingHarborDonations(deferredReceiptWorld, deferredReceiptData, {
+  deferReceiptClear: true
+});
+assert.equal(deferredReceiptSummary.applied, 1);
+assert.equal(deferredReceiptSummary.receiptClears.length, 1);
+assert.deepEqual(deferredReceiptData['user-1'].pendingHarborDonationIds, [deferredReceiptTransaction.id]);
+assert.equal(
+  clearHarborDonationResourceSaved(deferredReceiptData['user-1'], deferredReceiptSummary.receiptClears[0].transactionId),
+  true
+);
+assert.deepEqual(deferredReceiptData['user-1'].pendingHarborDonationIds, []);
 
 const directCommitWorld = {};
 const directTransaction = prepareHarborCoinDonation(directCommitWorld, {

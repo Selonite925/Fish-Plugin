@@ -195,6 +195,35 @@ try {
   assert.equal(deepCatch.health.current, 200 - DEEP_SEA_CAST_HEALTH_COST);
   assert.ok(deepCatch.fishballReward > 0);
 
+  const suppressedUser = createDefaultUserData();
+  normalizeUserData(suppressedUser);
+  ensurePlayerHealth(suppressedUser, { dayKey: 'harness-day', maxHealth: 200 });
+  const goldHumbleCatch = {
+    name: '深潮银鱼', rarity: 'common', mapId: 'abyss', length: 20, weight: 0.1,
+    specialRodEffect: { suppressExtraCoinBonuses: true }
+  };
+  const persistedCatch = healthHarness.addCaughtFishToUser(suppressedUser, goldHumbleCatch, {
+    dateKey: 'harness-day'
+  });
+  assert.equal(Object.hasOwn(persistedCatch.fishWithTimestamp, 'specialRodEffect'), false);
+  const suppressedPreview = healthHarness.getDeepSeaCatchSettlementPreview(
+    suppressedUser,
+    goldHumbleCatch,
+    { isAlternate: true },
+    ordinaryDeepRod
+  );
+  assert.equal(suppressedPreview.fishballRate, 0);
+  const suppressedSettlement = healthHarness.applyDeepSeaCatchSettlement(
+    suppressedUser,
+    goldHumbleCatch,
+    { isAlternate: true },
+    ordinaryDeepRod,
+    '',
+    null,
+    suppressedPreview
+  );
+  assert.equal(suppressedSettlement.fishballReward, 0);
+
   const escapeUser = createDefaultUserData();
   normalizeUserData(escapeUser);
   ensurePlayerHealth(escapeUser, { dayKey: 'harness-day', maxHealth: 200 });

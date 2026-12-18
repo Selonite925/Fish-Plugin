@@ -24,6 +24,10 @@ assert.doesNotMatch(fishing.prototype.startFastFishing.toString(), /playRandomFi
 const manualSource = fishing.prototype.startFishing.toString();
 const duanwuBranch = /if \(duanwuEvent\) \{([\s\S]*?)\n\s{6}\}/u.exec(manualSource)?.[1] || '';
 assert.match(duanwuBranch, /playRandomFishingStory/);
+assert.match(manualSource, /playRandomFishingStory\(todayKey, settleMapContext, e\.group_id, userDisplay, userId, e\)/);
+const storyDeliverySource = fishing.prototype.playRandomFishingStory.toString();
+assert.match(storyDeliverySource, /sourceEvent\?\.reply/);
+assert.match(storyDeliverySource, /pending\.createdAt/);
 
 for (const event of FISHING_STORY_EVENTS) {
   assert.ok(event.intro.length > 0);

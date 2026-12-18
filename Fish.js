@@ -32,6 +32,7 @@ import {
 } from './lib/constants.js';
 import { defaultLegendaryMessage, defaultMysteryMessage, emptyHookMessages, epicMessages, failProtectionFakeFailMessages, legendaryMessages, lostItemRecoverMessages, mysteryMessages, trashCatchMessages } from './lib/messages.js';
 import {
+  commitFastFishing,
   ensureGeneratedDir,
   loadBaitData,
   loadConfig,
@@ -277,7 +278,9 @@ import {
 import { selectTideObserverSurvey } from './lib/tide-observer.js';
 import {
   cancelHarborDonation,
+  clearHarborDonationResourceSaved,
   commitHarborDonation,
+  markHarborDonationResourceSaved,
   prepareHarborCoinDonation,
   prepareHarborFishDonation,
   recoverPendingHarborDonations
@@ -330,14 +333,14 @@ const HELP_GROUPS = [
   {
     group: '基础玩法',
     list: [
-      { title: '#钓鱼', desc: '正常抛竿一次，结算当前鱼竿、鱼饵、彩蛋和鱼讯效果。' },
-      { title: '#钓鱼极速版', desc: '一口气钓完当前能用次数，优先发图汇总结果。' },
+      { title: '#钓鱼', desc: '手动抛一竿，按当前鱼竿、鱼饵、彩蛋和鱼汛结算。' },
+      { title: '#钓鱼极速版', desc: '一次结算当前可用次数，并汇总本轮结果。' },
       { title: '#今日鱼获 / #查看鱼获 @某人', desc: '查看自己或别人的当日鱼获记录。' },
       { title: '#钓鱼图鉴 / #钓鱼排行 / #每周钓鱼榜 / #每月钓鱼榜', desc: '看收藏、总排行、本周排行和本月排行。' },
-      { title: '#地图 / #地图 深海裂谷 / #地图 鱼塘', desc: '查看并切换钓鱼航线；深海裂谷会消耗鱼蛋并使用生命值，生命耗尽前可返航休整。' },
-      { title: '#钓鱼事件 1 / 2 / 3', desc: '查看待处理剧情并选择行动；手动抛竿会随机触发多段剧情，行动结果也会随机变化。' },
-      { title: '#深海保底 / #深海保底 1 / #深海保底 放生 1', desc: '拥有血条保底时，次日查看逃脱鱼影；按鱼蛋价值的1.5倍收回，或选择放生。' },
-      { title: '#赛季鱼 / #历史赛季鱼', desc: '查看当前赛季或历史赛季限定鱼图鉴面板；不提前展示后续赛季。' },
+      { title: '#地图 / #地图 深海裂谷 / #地图 鱼塘', desc: '查看或切换钓点。深海需要鱼蛋航费和生命值，生命归零后当天无法继续下潜。' },
+      { title: '#钓鱼事件 1 / 2 / 3', desc: '查看待处理事件并选择行动。手动钓鱼才会触发随机剧情。' },
+      { title: '#深海保底 / #深海保底 1 / #深海保底 放生 1', desc: '拥有血条保底时，次日可按鱼蛋价值的 1.5 倍收回逃脱鱼，或选择放生。' },
+      { title: '#赛季鱼 / #历史赛季鱼', desc: '查看当前和历史赛季图鉴。未开始的赛季不会展示。' },
       { title: '#鱼王榜 / #空军榜', desc: '看鱼缸综合质量和今日空军情况。' }
     ]
   },
@@ -346,7 +349,7 @@ const HELP_GROUPS = [
     list: [
       { title: '#查看鱼缸 / #查看鱼缸 @某人', desc: '查看自己或群友的鱼缸容量、升级进度、库存和当前收藏。' },
       { title: '#升级鱼缸 legendary 1 / #升级鱼缸 epic 1 2 3', desc: '按鱼缸展示序号提交材料，支持分次提交；legendary 模式只收传说鱼，epic 模式只收史诗鱼。' },
-      { title: '#放生鱼 1 2 3 / #放生回响', desc: '放生会让水域逐渐回应你；查看回响阶段，彩蛋鱼属于收藏，不在鱼缸里。' },
+      { title: '#放生鱼 1 2 3 / #放生回响', desc: '放生累积水域回响。彩蛋鱼进入收藏，不占鱼缸。' },
       { title: '#赠鱼 @某人 1 / #赠鱼 1 @某人', desc: '把指定鱼送给别人，支持按鱼缸序号或鱼名赠送。' },
       { title: '#锁定鱼 3 / #锁定鱼 虹鳟2 / #解锁鱼 3', desc: '支持按鱼缸序号或鱼名锁定；已锁定的鱼不能出售、升级、炼竿、放生、赠送或被自动替换。' }
     ]
@@ -354,7 +357,7 @@ const HELP_GROUPS = [
   {
     group: '渔港建设',
     list: [
-      { title: '#渔港', desc: '查看本群渔港等级、建设值、常驻加成、繁荣 Buff 和贡献榜。' },
+      { title: '#渔港', desc: '查看本群渔港等级、建设值、常驻加成、繁荣效果和贡献榜。' },
       { title: '#渔港建设 2000 / #渔港捐蛋 2000', desc: '捐鱼蛋增加等量建设值；单次每满 2000 鱼蛋，繁荣 Buff 延长 3 天。' },
       { title: '#渔港捐鱼 1 / #渔港捐鱼 虹鳟2', desc: `先用 #查看鱼缸 确认序号或鱼名；锁定鱼和彩蛋鱼不能捐。建设值：${HARBOR_FISH_POINT_TEXT}。` }
     ]
@@ -378,16 +381,16 @@ const HELP_GROUPS = [
     group: '活动与进阶',
     list: [
       { title: '#鱼汛 / #限时鱼讯', desc: '看今日鱼群和状态。每片水域命中两种目标会引来鱼群涌动。' },
-      { title: '#赛季复刻', desc: '用命中鱼讯积攒的潮印补齐往季缺鱼。' },
+      { title: '#赛季复刻', desc: '用鱼汛获得的潮印补齐往季缺鱼。' },
       { title: '#浮漂 / #换漂 1', desc: '查看、装备集齐赛季图鉴获得的永久浮漂。' },
       { title: '#彩蛋收藏', desc: '查看已收集彩蛋、当前生效项和待切换项。' },
       { title: '#切换彩蛋 1 / #装备彩蛋 1', desc: '按彩蛋收藏列表序号或名称安排切换；每天只能安排一次，次日生效。' },
       { title: '#钓鱼祈愿 / #钓鱼祈愿10 / #钓鱼十连 / #钓鱼祈愿清单', desc: '100鱼蛋祈愿1次，可获得限定鱼竿、限定鱼饵和免费祈愿。' },
-      { title: '#钓鱼祈愿大奖 大奖名', desc: '切换当前想抽的祈愿大奖，已有保底进度会继续累计。' },
+      { title: '#钓鱼祈愿大奖 大奖名', desc: '设定祈愿大奖，已有保底进度会继续累计。' },
       { title: '#金谦指定 虹鳟 / #金谦目标 rare', desc: '按当前航线分别保存目标；每天可指定1次目标鱼或整个稀有度，深海传说和彩蛋也可指定。清除目标需发送 #金谦指定 确认清除。' },
       { title: '#钓鱼成就', desc: '查看成就进度和永久加成。' },
       { title: '#打窝 文本 / #打窝 @某人', desc: '投放临时窝料，效果持续2竿。' },
-      { title: '#炼竿 1 / #炼竿预览 1', desc: '按鱼缸展示序号先预览 legendary 会炼成什么鱼竿，再决定是否正式炼制。' },
+      { title: '#炼竿 1 / #炼竿预览 1', desc: '按鱼缸序号预览传说鱼能炼成的鱼竿，再决定是否炼制。' },
       { title: '#钓鱼管理', desc: '查看主人和群管理维护命令。' }
     ]
   }
@@ -453,7 +456,7 @@ const FAIL_TRASH_POST_EMPTY_RATE = FAIL_TRASH_RATE / POST_EMPTY_FAIL_RANGE;
 const FAIL_RANDOM_EVENT_POST_EMPTY_RATE = FAIL_RANDOM_EVENT_RATE / POST_EMPTY_FAIL_RANGE;
 const DAILY_TICKET_PURCHASE_LIMIT = 5;
 const FAST_FISHING_CATCH_RATE_PENALTY = 0.08;
-const FISHING_BUSY_MESSAGE = '你正在钓鱼，钓鱼就要戒骄戒躁，请稍后。';
+const FISHING_BUSY_MESSAGE = '这竿还没收线，请稍后再操作。';
 const activeFishingUsers = new Set();
 const activeFishingBusyNotified = new Set();
 const FAIL_RESULT_LABELS = {
@@ -749,10 +752,10 @@ async function getSafeGroupMemberDisplayNameAsync(e, targetUserId, fallback = '�
   return fallback;
 }
 
-async function getSafeLostItemOwnerNameAsync(e, foundItem = {}) {
+function getSafeLostItemOwnerName(e, foundItem = {}) {
   const ownerId = String(foundItem?.ownerId || '').trim();
   if (ownerId) {
-    const displayName = await getSafeGroupMemberDisplayNameAsync(e, ownerId, '');
+    const displayName = extractSafeDisplayName(getPickedGroupMember(e, ownerId), ownerId);
     if (displayName) return displayName;
   }
 
@@ -832,10 +835,10 @@ function grantReleaseEchoGifts(userData, promotedTiers = [], repeatGifts = []) {
 
 function describeReleaseEchoMemory(releasedCount = 0) {
   const count = Number(releasedCount || 0);
-  if (count <= 0) return '水面还没有留下你的放生回声。';
-  if (count < 5) return '水面刚刚有了回应，鱼群正在认出你的脚步。';
-  if (count < 20) return '回声已经沿着岸线传开，水域开始记住你的善意。';
-  return '这片水域已经记住你的善意，回声会在每次抛竿时陪着你。';
+  if (count <= 0) return '还没有放生记录。';
+  if (count < 5) return '水域开始有一点变化。';
+  if (count < 20) return '水域回响正在积累。';
+  return '水域回响已经稳定。';
 }
 
 function clampNumber(value, min, max) {
@@ -1283,10 +1286,10 @@ function buildRodTraitEntries(rod, options = {}) {
     entries.push({ text: '每天一次，临界逃鱼时可保住鱼获，但生命归零并结束当日深潜', tone: 'mixed' });
   }
   if (rod?.sourceLegendary) {
-    entries.push({ text: '深海专属：承受生存压力，换来更丰厚的鱼蛋回响', tone: 'mixed' });
+    entries.push({ text: '深海专属：消耗生命，获得额外深海鱼蛋', tone: 'mixed' });
     if (Number(rod.deepSeaHealthCostReduction || 0) > 0) entries.push({ text: '深海航程压力有所缓和', tone: 'positive' });
-    if (Number(rod.deepSeaHealthCostBonus || 0) > 0) entries.push({ text: '深海航程压力加深，换取更强的深海回响', tone: 'negative' });
-    if (Number(rod.deepSeaHealthRecovery || 0) > 0) entries.push({ text: '深海成功起鱼后会回补一小段生存线', tone: 'positive' });
+    if (Number(rod.deepSeaHealthCostBonus || 0) > 0) entries.push({ text: '深海生命消耗提高，额外深海鱼蛋增加', tone: 'negative' });
+    if (Number(rod.deepSeaHealthRecovery || 0) > 0) entries.push({ text: '深海成功起鱼后恢复生命', tone: 'positive' });
   }
   if (Number(effectiveRod?.permanentDailyCasts || 0) > 0) entries.push({ text: '装备后每日可抛竿次数会增加', tone: 'positive' });
   if (Number(effectiveRod?.ownedPermanentDailyCasts || 0) > 0) entries.push({ text: '只要拥有这根竿，每日可抛竿次数就会增加', tone: 'positive' });
@@ -1695,8 +1698,9 @@ export class fishing extends plugin {
     const hasPendingHarborDonations = world.pendingHarborDonations &&
       typeof world.pendingHarborDonations === 'object' &&
       Object.keys(world.pendingHarborDonations).length > 0;
+    const recoveryData = hasPendingHarborDonations ? loadFishData() : null;
     const transactionRecovery = hasPendingHarborDonations
-      ? recoverPendingHarborDonations(world, loadFishData())
+      ? recoverPendingHarborDonations(world, recoveryData, { deferReceiptClear: true })
       : { applied: 0, cancelled: 0 };
     if (transactionRecovery.applied > 0 || transactionRecovery.cancelled > 0) {
       globalThis.logger?.warn?.(
@@ -1704,11 +1708,23 @@ export class fishing extends plugin {
       );
     }
     saveWorldState(world);
+    // Persist the world-side donation first. If that write fails, the receipt
+    // remains with the player's saved resource change so recovery can safely
+    // retry without losing a valid donation.
+    let receiptsCleared = false;
+    for (const receipt of transactionRecovery.receiptClears || []) {
+      const userData = recoveryData?.[receipt.userId];
+      if (clearHarborDonationResourceSaved(userData, receipt.transactionId)) receiptsCleared = true;
+    }
+    if (receiptsCleared || transactionRecovery.fishDataChanged) saveFishData(recoveryData);
     return world;
   }
 
   loadData() {
-    this.ensureDailyResetIfNeeded();
+    // Also finish any cross-file harbor transaction before exposing player data
+    // to another command. This keeps a saved debit or donated fish from waiting
+    // for a later fishing cast to be reconciled.
+    this.ensureWorldState();
     const data = loadFishData();
     let changed = normalizeAllUsers(data);
     const fishingDay = getFishingDayKey(this.config);
@@ -2661,7 +2677,7 @@ export class fishing extends plugin {
         dayKey: state.date,
         maxHealth: state.max
       });
-      damageText = `\n[深海事件] ${eventDamage.scene} 生存线出现一道缺口。`;
+      damageText = `\n[深海事件] ${eventDamage.scene}。`;
       if (damage.depleted) damageText += '\n生命值已经耗尽，今天不能继续在深海抛竿。';
     }
     return `\n${mapContext.eventPrefix} ${result.label}，${result.nextCastHint}${damageText}`;
@@ -2679,24 +2695,43 @@ export class fishing extends plugin {
     }
     const automaticSettlement = this.getMapEventSettlement(userData, failResult, mapContext, groupId);
     return queued.reason === 'pending_exists'
-      ? `${automaticSettlement}\n[深海事件] 你还有一段待选择的回声，本次事件已按原航线自动结算。`
+      ? `${automaticSettlement}\n[深海事件] 还有一件待处理事件。本次按默认结果结算。`
       : automaticSettlement;
   }
 
-  async playRandomFishingStory(data, userData, mapContext, groupId, userDisplay, userId) {
+  async playRandomFishingStory(dayKey, mapContext, groupId, userDisplay, userId, sourceEvent = null) {
+    // A sale, gift or purchase may have landed during the catch performance.
+    if (dayKey !== getFishingDayKey(this.config)) return false;
+    const data = loadFishData();
+    const userData = data[userId];
+    if (!userData) return false;
     const queued = queueFishingStoryInteraction(userData, {
       mapId: mapContext?.id,
       groupId,
-      dayKey: getFishingDayKey(this.config)
+      dayKey
     });
     if (!queued.queued) return false;
 
     saveFishData(data);
     const message = `${userDisplay}\n${formatFishingStoryEvent(queued.event)}`;
     await new Promise(resolve => setTimeout(resolve, 800));
-    const directSend = this.e?.group?.sendMsg?.bind(this.e.group) || this.e?.friend?.sendMsg?.bind(this.e.friend);
+    // Do not announce an event that was cleared by a day reset or handled
+    // through #钓鱼事件 while the short presentation delay was running.
+    if (dayKey !== getFishingDayKey(this.config)) return false;
+    const latestData = loadFishData();
+    const pending = ensureMapState(latestData[userId]).pendingEvent;
+    if (
+      pending?.kind !== 'story' ||
+      pending.storyId !== queued.event.id ||
+      Number(pending.createdAt) !== Number(queued.pending.createdAt)
+    ) return false;
+    const reply = typeof sourceEvent?.reply === 'function'
+      ? text => sourceEvent.reply(text)
+      : text => this.reply(text);
+    const directSend = sourceEvent?.group?.sendMsg?.bind(sourceEvent.group) ||
+      sourceEvent?.friend?.sendMsg?.bind(sourceEvent.friend);
     const delivery = await sendFishingStoryMessage(message, {
-      send: text => this.reply(text),
+      send: reply,
       fallbackSend: directSend ? text => directSend(text) : null
     });
     if (!delivery.ok) {
@@ -2724,7 +2759,7 @@ export class fishing extends plugin {
     if (pending.expiresAt <= now) {
       clearMapEventInteraction(userData);
       saveFishData(data);
-      await this.reply(`${userDisplay}\n这段剧情已经淡去，没有获得奖励或损失。`);
+      await this.reply(`${userDisplay}\n这段事件已经失效，没有奖励或损失。`);
       return;
     }
     if (pending.dayKey && pending.dayKey !== getFishingDayKey(this.config)) {
@@ -2769,7 +2804,7 @@ export class fishing extends plugin {
     });
     if (!result.ok) {
       if (result.reason === 'expired' || result.reason === 'stale_day') saveFishData(data);
-      await this.reply(`${userDisplay}\n当前没有可处理的钓鱼事件，或所选行动无效。`);
+      await this.reply(`${userDisplay}\n没有可处理的钓鱼事件，或所选行动无效。`);
       return;
     }
 
@@ -2794,13 +2829,13 @@ export class fishing extends plugin {
     }
 
     const damageText = result.eventDamage.triggered
-      ? `\n[深海事件] ${result.eventDamage.scene} 生存线减少 ${result.damage.amount} 点。`
+      ? `\n[深海事件] ${result.eventDamage.scene}，生命值 -${result.damage.amount}。`
       : '\n[深海事件] 这次追踪没有引来额外冲击。';
     const rodText = rodEventDamageReduction > 0 && result.eventDamage.triggered ? '\n[潮汐领航竿] 已减轻本次事件伤害。' : '';
     const depletedText = result.health.current <= 0 ? '\n生命值已经耗尽，今天不能继续在深海抛竿。' : '';
     await this.reply(
-      `${userDisplay}\n${result.pending.event.followStage || '你循着回声向裂谷深处探去。'}\n` +
-      `${result.eventResult.label}，下一竿深海上鱼率基础加成 +8 个百分点。` +
+      `${userDisplay}\n${result.pending.event.followStage || '你沿着迹象往裂谷深处探去。'}\n` +
+      `${result.eventResult.label}。下一竿深海上鱼率 +8 个百分点。` +
       `${damageText}${rodText}\n${this.formatHealthText(result.health)}${depletedText}${result.aftermath}`
     );
   }
@@ -2839,10 +2874,10 @@ export class fishing extends plugin {
     const messages = [];
     if (castHealthCost !== DEEP_SEA_CAST_HEALTH_COST) {
       messages.push(castHealthCost < DEEP_SEA_CAST_HEALTH_COST
-        ? '[深海生存] 特殊效果缓和了本次下潜压力。'
-        : '[深海生存] 特殊效果加深了本次下潜压力。');
+        ? '[深海] 本竿生命消耗降低。'
+        : '[深海] 本竿生命消耗提高。');
     }
-    if (rodProfile.enabled) messages.push(`[深海竿] ${rodProfile.label}牵引深潮，生存线出现一道缺口。`);
+    if (rodProfile.enabled) messages.push(`[深海竿] ${rodProfile.label}额外消耗生命。`);
     if (damage.depleted) messages.push('生命值已经耗尽，今天不能继续在深海抛竿。');
     return {
       healthDamage: damage.amount,
@@ -2880,7 +2915,7 @@ export class fishing extends plugin {
       insufficientHealth: state.current < totalDamage,
       lastBreathCatchAvailable: rodProfile.lastBreathCatch && state.current > 0 &&
         String(userData.deepSeaLastBreathCatchDate || '') !== state.date,
-      fishballRate: Math.min(
+      fishballRate: fish.specialRodEffect?.suppressExtraCoinBonuses ? 0 : Math.min(
         0.65,
         rodProfile.fishballRate + Number(easterEggEffect.deepSeaFishballRateBonus || 0)
       )
@@ -2905,16 +2940,16 @@ export class fishing extends plugin {
     const messages = [];
     if (castHealthCost !== DEEP_SEA_CAST_HEALTH_COST) {
       messages.push(castHealthCost < DEEP_SEA_CAST_HEALTH_COST
-        ? '[深海生存] 特殊效果缓和了本次下潜压力。'
-        : '[深海生存] 特殊效果加深了本次下潜压力。');
+        ? '[深海] 本竿生命消耗降低。'
+        : '[深海] 本竿生命消耗提高。');
     }
-    if (fishDamage.triggered) messages.push(`[深海伤害] ${fishDamage.scene} 生存线出现一道缺口。`);
-    if (lastBreathCatch) messages.push('[归潮救生竿] 今日的最后一口气保住了这条鱼；生命值归零，当日深潜结束。');
+    if (fishDamage.triggered) messages.push(`[深海伤害] ${fishDamage.scene}，生命值 -${damage.amount}。`);
+    if (lastBreathCatch) messages.push('[归潮救生竿] 本次保住了鱼获。生命值归零，今天的深海航程结束。');
 
     if (settlement.insufficientHealth && !lastBreathCatch) {
-      messages.push('[深海逃脱] 生存线不足，鱼影挣脱了鱼线。');
+      messages.push('[深海逃脱] 当前生命不足，鱼跑回了裂谷。');
       const rescueEntry = recordDeepSeaEscapedFish(userData, fish, state.date);
-      if (rescueEntry) messages.push('[血条保底] 这条逃鱼的回声已保存，次日可用 #深海保底 查看收回选择。');
+      if (rescueEntry) messages.push('[血条保底] 这条逃脱鱼已记录。明天可用 #深海保底 查看收回方式。');
       if (damage.depleted) messages.push('生命值已经耗尽，今天不能继续在深海抛竿。');
       return {
         healthDamage: damage.amount,
@@ -2935,11 +2970,12 @@ export class fishing extends plugin {
       dayKey: state.date,
       maxHealth: state.max
     });
-    const fishballReward = Math.max(0, Math.floor(getFishValue(fish) * settlement.fishballRate));
+    const fishballRate = fish.specialRodEffect?.suppressExtraCoinBonuses ? 0 : settlement.fishballRate;
+    const fishballReward = Math.max(0, Math.floor(getFishValue(fish) * fishballRate));
     userData.coins = Number(userData.coins || 0) + fishballReward;
-    if (rodProfile.enabled) messages.push(`[深海竿] ${rodProfile.label}换来更丰厚的鱼蛋回响，生存线出现一道缺口。`);
-    if (recovery.amount > 0) messages.push('[深海恢复] 潮息回补了一小段生存线。');
-    if (fishballReward > 0) messages.push(`[深海鱼蛋] ${fish.name}的深海回响额外带回一份鱼蛋。`);
+    if (rodProfile.enabled) messages.push(`[深海竿] ${rodProfile.label}的深海鱼蛋奖励已结算。`);
+    if (recovery.amount > 0) messages.push('[深海恢复] 恢复了一部分生命。');
+    if (fishballReward > 0) messages.push(`[深海鱼蛋] ${fish.name}带回了额外鱼蛋。`);
     if (damage.depleted) messages.push('生命值已经耗尽，今天不能继续在深海抛竿。');
     return {
       healthDamage: damage.amount,
@@ -3136,7 +3172,7 @@ export class fishing extends plugin {
     const bait = amplifyBaitModifiers(randomizedBait, easterEggEffect.baitEffectAmplifier);
     const rod = rodOverride || getEquippedRod(userData);
     if (!bait || bait.id === 'plain') {
-      return { bonus: 0, message: '', rarityBias: {}, bodyModifiers: {} };
+      return { baitId: 'plain', bonus: 0, message: '', rarityBias: {}, bodyModifiers: {} };
     }
     if (!userData.baitInventory?.[bait.id] || userData.baitInventory[bait.id] <= 0) {
       const nextBait = userData.autoRenewBait ? getNextAutoRenewBait(userData, bait.id) : null;
@@ -3146,7 +3182,7 @@ export class fishing extends plugin {
         : userData.autoRenewBait
           ? `\n[自动续饵] ${getBaitDisplayName(bait)} 已用完，但没有可续用的备用鱼饵，已换回清水团饵。`
           : `\n[鱼饵] ${getBaitDisplayName(bait)} 已用完，已换回清水团饵。`;
-      return { bonus: 0, message, rarityBias: {}, bodyModifiers: {} };
+      return { baitId: 'plain', bonus: 0, message, rarityBias: {}, bodyModifiers: {} };
     }
     const preserveChance = Math.max(0, Math.min(
       BAIT_PRESERVE_CHANCE_CAP,
@@ -3177,6 +3213,7 @@ export class fishing extends plugin {
           : message;
     }
     return {
+      baitId: bait.id,
       bonus: scaleExternalFishingValue(rod, bait.catchRateBonus),
       message,
       rarityBias: scaleExternalRarityBias(rod, rarityBias),
@@ -3257,7 +3294,7 @@ export class fishing extends plugin {
     const raw = String(e.msg || '').replace(/^#深海保底\s*/u, '').trim();
     if (!raw) {
       if (!available.length) {
-        await this.reply(`${userDisplay}\n今天没有等待处理的深海逃鱼。生命值不足时逃走的鱼，会在次日留下回声。`);
+        await this.reply(`${userDisplay}\n今天没有可处理的深海逃脱鱼。生命不足时逃走的鱼会在次日留下记录。`);
         return;
       }
       const lines = available.map((entry, index) => {
@@ -3265,7 +3302,7 @@ export class fishing extends plugin {
         return `${index + 1}. ${fish.name}（${rarityLabel(fish.rarity)}，${fish.length}cm/${fish.weight}kg）\n   收回费用：${entry.cost} 鱼蛋`;
       });
       await this.reply(
-        `${userDisplay}\n深海逃鱼回声（今日可处理，鱼蛋余额 ${userData.coins}）：\n${lines.join('\n')}\n` +
+        `${userDisplay}\n深海逃脱鱼记录（今日可处理，鱼蛋余额 ${userData.coins}）：\n${lines.join('\n')}\n` +
         '收回：#深海保底 1 2；放生：#深海保底 放生 1'
       );
       return;
@@ -3277,25 +3314,26 @@ export class fishing extends plugin {
       .filter(index => Number.isInteger(index) && index >= 0);
     const uniqueIndexes = [...new Set(indexes)];
     if (!uniqueIndexes.length) {
-      await this.reply(`${userDisplay}\n请填写回声列表序号，例如：#深海保底 1，或 #深海保底 放生 1。`);
+      await this.reply(`${userDisplay}\n请输入列表编号，例如 #深海保底 1 或 #深海保底 放生 1。`);
       return;
     }
     const selected = uniqueIndexes.map(index => available[index]).filter(Boolean);
     if (selected.length !== uniqueIndexes.length) {
-      await this.reply(`${userDisplay}\n回声列表序号不存在，请先使用 #深海保底 查看当前列表。`);
+      await this.reply(`${userDisplay}\n编号不存在，请先用 #深海保底 查看列表。`);
       return;
     }
 
     if (releaseMode) {
       const removed = removeDeepSeaRescueFish(userData, selected.map(entry => entry.id));
       saveFishData(data);
-      await this.reply(`${userDisplay}\n已放生 ${removed.length} 条深海逃鱼回声，它们重新回到裂谷。`);
+      await this.reply(`${userDisplay}\n已放生 ${removed.length} 条深海逃脱鱼记录，它们已经回到裂谷。`);
       return;
     }
 
     const claimed = [];
     const claimedIds = [];
     const skipped = [];
+    const settlementNotes = [];
     for (const entry of selected) {
       const fish = entry.fish;
       if (Number(userData.coins || 0) < entry.cost) {
@@ -3304,8 +3342,12 @@ export class fishing extends plugin {
       }
       const fishWithTimestamp = { ...fish, timestamp: getNowTimestamp(), mapId: 'abyss' };
       ensureFishId(fishWithTimestamp);
-      const tankResult = addFishToTank(userData, fishWithTimestamp, { autoSellReplacedFish: true });
       const isEasterEgg = fishWithTimestamp.rarity === EASTER_EGG_RARITY;
+      if (isEasterEgg && getOwnedEasterEggCollection(userData).includes(fishWithTimestamp.name)) {
+        skipped.push(`${fish.name}（彩蛋收藏中已有这条鱼）`);
+        continue;
+      }
+      const tankResult = addFishToTank(userData, fishWithTimestamp, { autoSellReplacedFish: true });
       if (!tankResult.changed && !isEasterEgg) {
         skipped.push(`${fish.name}（鱼缸已满且这条鱼不值得替换）`);
         continue;
@@ -3313,21 +3355,38 @@ export class fishing extends plugin {
       userData.coins -= entry.cost;
       addFishHistory(userData, fishWithTimestamp);
       if (fishWithTimestamp.mapId) recordMapCatch(userData, fishWithTimestamp, fishWithTimestamp.mapId);
-      recordSeasonalFishCatch(userData, fishWithTimestamp);
+      const seasonal = recordSeasonalFishCatch(userData, fishWithTimestamp, {
+        dateKey: todayKey,
+        fishTypesMap: this.fishTypes
+      });
       if (isEasterEgg) {
         userData.everCaughtEasterEgg = true;
         unlockEasterEgg(userData, fishWithTimestamp.name);
         userData.hasEasterEgg = getOwnedEasterEggCollection(userData).length > 0;
       }
-      claimed.push(`${fish.name}（-${entry.cost} 鱼蛋）`);
+      if (seasonal.newFloat) settlementNotes.push(`集齐「${seasonal.season.name}」，永久浮漂「${seasonal.newFloat.name}」已入藏`);
+      if (seasonal.rewardGranted?.lotteryFreeDraws) {
+        settlementNotes.push(`集齐当期赛季图鉴，免费祈愿 +${seasonal.rewardGranted.lotteryFreeDraws}`);
+      }
+      const replacementText = tankResult.replaced
+        ? `，替换 ${tankResult.replacedFish.name}${tankResult.soldCoins > 0 ? `，自动售出 +${tankResult.soldCoins} 鱼蛋` : ''}`
+        : '';
+      claimed.push(`${fish.name}（-${entry.cost} 鱼蛋${replacementText}）`);
       claimedIds.push(entry.id);
     }
     if (claimedIds.length) removeDeepSeaRescueFish(userData, claimedIds);
+    const unlocked = claimedIds.length ? scanAchievements(userData, this.fishTypes) : [];
+    if (claimedIds.length) {
+      userData.achievementCatchRateBonus = getAchievementCatchRateBonus(userData);
+      userData.achievementDailyCastBonus = getAchievementDailyCastBonus(userData);
+    }
     saveFishData(data);
     const resultLines = [
       `${userDisplay}`,
       claimed.length ? `已收回：${claimed.join('、')}` : '本次没有收回鱼。',
       skipped.length ? `未处理：${skipped.join('、')}` : '',
+      ...settlementNotes,
+      this.formatAchievementUnlocks(unlocked).replace(/^\n/, ''),
       `当前鱼蛋：${userData.coins} | 鱼缸：${userData.fishTank.length}/${userData.tankCapacity}`
     ].filter(Boolean);
     await this.reply(resultLines.join('\n'));
@@ -3359,18 +3418,18 @@ export class fishing extends plugin {
           badge: '当前',
           title: current.name,
           desc: current.description,
-          meta: current.isAlternate ? `旧鱼塘的水声：${deepInfluence.label}` : '熟悉的鱼塘仍然保留原有鱼池。',
+          meta: current.isAlternate ? `深海经验：${deepInfluence.label}` : '鱼塘保留原有鱼池和普通事件。',
           tone: 'active',
           fullWidth: true
         }]
       },
       {
-        group: '深海生存线',
+        group: '深海生命',
         list: [{
           badge: '命',
           title: this.formatHealthText(health),
-          desc: '生命值每日刷新；鱼缸与渔港的成长会扩大可承受的深海风险。',
-          meta: current.isAlternate && health.current <= 0 ? '今日已不能继续下潜' : '生命值耗尽前可返回鱼塘休整',
+          desc: '生命值每天恢复。鱼缸和渔港等级会提高上限。',
+          meta: current.isAlternate && health.current <= 0 ? '今天不能继续下潜' : '生命不足时可返回鱼塘',
           tone: health.current <= 0 ? 'warning' : 'positive',
           fullWidth: true
         }]
@@ -3391,20 +3450,20 @@ export class fishing extends plugin {
             desc: getMapProfile('abyss').description,
             meta: deepAvailable
               ? current.id === 'abyss' ? '当前航线' : '可用 #地图 深海裂谷 前往'
-              : '潮声还没有回应你，先在鱼塘继续积累经验。',
+              : '完成一些钓获、鱼缸升级、放生或成就后开放。',
             tone: deepAvailable ? current.id === 'abyss' ? 'active' : 'legendary' : 'slate'
           }
         ]
       },
       {
-        group: '旧航线的回声',
+        group: '深海经验',
         list: [{
-          badge: '声',
+          badge: '经',
           title: deepInfluence.label,
           desc: veteran.unlocked
-            ? '初始鱼塘的经历会让深海偶尔认出你的手法。'
-            : '等你在鱼塘留下足够多的脚印，深海才会回应。',
-          meta: deepAvailable ? '只影响手感和少量潮声，不会带走鱼塘鱼池。' : '暂未开放',
+            ? '鱼塘经历会给深海带来少量上鱼率和事件加成。'
+            : '先在鱼塘积累一些钓获和收藏。',
+          meta: deepAvailable ? '只影响深海的小幅上鱼率和事件概率。' : '暂未开放',
           tone: deepAvailable ? 'sky' : 'slate',
           fullWidth: true
         }]
@@ -3417,7 +3476,7 @@ export class fishing extends plugin {
       `初始鱼塘：${current.id === 'pond' ? '当前' : '可返回'}`,
       `深海裂谷：${deepAvailable ? current.id === 'abyss' ? '当前' : '已开放' : '尚未开放'}`,
       this.formatHealthText(health),
-      `旧航线回声：${deepInfluence.label}`,
+      `深海经验：${deepInfluence.label}`,
       '',
       '切换：#地图 深海裂谷 / #地图 鱼塘'
     ].join('\n');
@@ -3448,7 +3507,7 @@ export class fishing extends plugin {
       return;
     }
     if (!canAccessMap(userData, mapId)) {
-      await this.reply(`${userDisplay}\n深海裂谷还没有回应你。先回到初始鱼塘，把自己的钓鱼手感磨亮一些吧。`);
+      await this.reply(`${userDisplay}\n深海裂谷还没有开放。先在鱼塘完成一些钓获、鱼缸升级、放生或成就。`);
       return;
     }
     const previous = getCurrentMapId(userData);
@@ -3465,14 +3524,14 @@ export class fishing extends plugin {
         return;
       }
       userData.coins -= DEEP_SEA_TRAVEL_COST;
-      travelText = '\n花鱼蛋雇佣了水手并且准备了必备的生存物资，航费已经结清。';
+      travelText = '\n航费已付，水手和补给已经准备好。';
     }
     ensureMapState(userData).current = normalizeMapId(mapId);
     const visitCount = recordMapVisit(userData, mapId);
     saveFishData(data);
     const context = this.getUserMapContext(userData);
     const firstVisitText = context.isAlternate && visitCount === 1
-      ? '\n远处的裂谷灯已经为你亮起，第一道潮声正在等你。'
+      ? '\n裂谷灯亮了，深海航线已经开启。'
       : '';
     const previousText = previous === context.id ? '你已经在这条航线上了。' : `已切换到${context.name}。`;
     const nextHealth = this.getUserHealthState(userData, e.group_id, harborEffect);
@@ -3638,14 +3697,6 @@ export class fishing extends plugin {
   async addBait(e) {
     const userId = String(e.user_id);
     const senderDisplay = getSenderGroupDisplayName(e);
-    const baitData = loadBaitData();
-    if (!baitData[userId]) {
-      baitData[userId] = { todayUsed: false, remainingCasts: 0, bonusRate: 0 };
-    }
-    if (baitData[userId].todayUsed) {
-      await this.reply('你今天已经打过窝了，明天再来吧。');
-      return;
-    }
 
     let baitContent = '';
     let baitDisplayText = '一份窝料';
@@ -3672,6 +3723,9 @@ export class fishing extends plugin {
       bonusRate = (Math.random() * 14 - 7) / 100;
     }
 
+    this.ensureDailyResetIfNeeded();
+    const baitData = loadBaitData();
+    if (baitData[userId]?.todayUsed) return this.reply('今天已经打过窝了，明天再来吧。');
     baitData[userId] = {
       todayUsed: true,
       remainingCasts: 2,
@@ -3710,7 +3764,7 @@ export class fishing extends plugin {
     if (rarity === 'legendary' || rarity === EASTER_EGG_RARITY) {
       const legendaryMessage = rarity === EASTER_EGG_RARITY
         ? context.isAlternate
-          ? fishMessages?.reveal || '深海的光没有散去，像有一整片海沟在替这条鱼屏住呼吸。'
+          ? fishMessages?.reveal || '探照灯照亮鱼身，周围海水仍在缓慢翻涌。'
           : defaultLegendaryMessage
         : context.isAlternate
           ? fishMessages?.reveal || mapMessages?.[Math.min(1, Math.max(0, mapMessages.length - 1))] || defaultLegendaryMessage
@@ -3720,7 +3774,7 @@ export class fishing extends plugin {
     }
     if (rarity === EASTER_EGG_RARITY) {
       await this.reply(context.isAlternate
-        ? fishMessages?.collection || `海图上凭空多出了一颗新星，${fish.name}已经把自己的航迹留在裂谷里。`
+        ? fishMessages?.collection || `海图已记录 ${fish.name} 的航迹，已加入彩蛋收藏。`
         : (mysteryMessages[fish.name] || defaultMysteryMessage));
       await new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * 1500) + 1000));
     }
@@ -3741,7 +3795,7 @@ export class fishing extends plugin {
     return `[深海逃脱] ${performance.intro} ${performance.reveal}`;
   }
 
-  async getRandomFailResult(userId, groupId, e, rod = null, options = {}) {
+  getRandomFailResult(userId, groupId, e, rod = null, options = {}) {
     const mapContext = options.mapContext || this.getUserMapContext(options.userData, options.mapId);
     const trashItems = mapContext.trashItems || this.trashItems;
     const randomEvents = mapContext.randomEvents || this.randomEvents;
@@ -3805,7 +3859,7 @@ export class fishing extends plugin {
         itemName: foundItem.itemName,
         message: fillMessageTemplate(messageTemplate, {
           ...foundItem,
-          ownerName: await getSafeLostItemOwnerNameAsync(e, foundItem),
+          ownerName: getSafeLostItemOwnerName(e, foundItem),
           ownerId: ''
         })
       };
@@ -4089,7 +4143,7 @@ export class fishing extends plugin {
     }
 
     const footer = missingCount > 0
-      ? `还缺 ${missingCount} 种 | 继续钓鱼，新的鱼影会慢慢亮起来。`
+      ? `还缺 ${missingCount} 种 | 继续钓鱼，补齐剩余图鉴。`
       : '你已经集齐当前所有可展示鱼种。';
 
     const fallbackLines = [
@@ -4443,7 +4497,7 @@ export class fishing extends plugin {
       summary.castEffect ? `${summary.castEffect}生效 ${summary.effectCasts} 竿` : null,
       ...summary.floatUnlocks.map(name => `解锁永久浮漂「${name}」，发送 #浮漂 查看`),
       summary.duanwuEvents > 0 ? `端午奇遇：${summary.duanwuEvents}次，+${summary.duanwuCoins}鱼蛋` : null,
-      summary.fishballReward > 0 ? '深海鱼蛋：额外回响已到账' : null,
+      summary.fishballReward > 0 ? `深海鱼蛋：+${summary.fishballReward}` : null,
       summary.mapName === '深海裂谷' && summary.healthMax > 0 ? this.formatHealthText({ current: summary.healthCurrent, max: summary.healthMax }, '深海生命') : null,
       summary.tankAdded > 0 || summary.tankReplaced > 0 ? `鱼缸更新：新增${summary.tankAdded}条，替换${summary.tankReplaced}条` : null,
       summary.autoSellCoins > 0 ? `鱼缸替换自动售出：+${summary.autoSellCoins}鱼蛋` : null
@@ -4597,6 +4651,8 @@ export class fishing extends plugin {
       const data = this.loadData();
       const baitData = loadBaitData();
       const lostItems = loadLostItems();
+      const initialBait = structuredClone(baitData[userId]);
+      const initialLost = structuredClone(lostItems[e.group_id]);
       const userData = this.getOrCreateUser(data, userId);
       this.rememberMapActivityContext(userData, e, userDisplay);
       const mapContext = this.getUserMapContext(userData);
@@ -4619,12 +4675,8 @@ export class fishing extends plugin {
       const duanwuGift = claimDailyDuanwuZongziGift(userData);
       const delivery = claimDailyBaitDelivery(userData, todayKey);
       const preCastTexts = [duanwuGift?.text, delivery?.text].filter(Boolean);
-      if (preCastTexts.length) {
-        saveFishData(data);
-        await this.reply(`${userDisplay}\n${preCastTexts.join('\n')}`);
-      }
-
       const summary = this.createFastFishingSummary(rod);
+      summary.specialEffects.push(...preCastTexts);
       summary.mapName = mapContext.name;
       summary.healthCurrent = startingHealth.current;
       summary.healthMax = startingHealth.max;
@@ -4677,7 +4729,7 @@ export class fishing extends plugin {
           scaleExternalRarityBias(rod, harborEffect.rarityBias)
         );
         const bodyModifiers = mergeFishBodyModifiers(rod, shopBait.bodyModifiers, scaleExternalFishBodyModifiers(rod, cast.effect));
-        bodyModifiers.id = shopBait.bodyModifiers.id;
+        bodyModifiers.id = shopBait.baitId;
         const rodTarget = resolveRodTarget(userData, rod, {
           mapId: castMapContext.id,
           fishTypes: castMapContext.fishTypes
@@ -4717,7 +4769,7 @@ export class fishing extends plugin {
           continue;
         }
 
-        const failResult = missedCatch ? await this.getRandomFailResult(userId, e.group_id, e, null, { lostItemsData: lostItems, autoSaveLostItems: false, userData, mapContext: castMapContext }) : null;
+        const failResult = missedCatch ? this.getRandomFailResult(userId, e.group_id, e, null, { lostItemsData: lostItems, autoSaveLostItems: false, userData, mapContext: castMapContext }) : null;
         const rescuedCatch = failResult?.type === 'empty_hook' && Math.random() < failRescueChance;
 
         if (rescuedCatch) summary.rescued += 1;
@@ -4777,7 +4829,10 @@ export class fishing extends plugin {
         summary.catches += 1;
         const specialRodEffect = this.applySpecialRodCatchEffect(userData, fish, { compact: true });
         const { fishWithTimestamp, tankResult, seasonalResult } = this.addCaughtFishToUser(userData, fish, { dateKey: todayKey });
-        const deepSettlement = this.applyDeepSeaCatchSettlement(userData, fishWithTimestamp, castMapContext, rod, e.group_id, harborEffect, deepPreview);
+        // addCaughtFishToUser intentionally omits the internal special-rod marker
+        // from persisted fish records. Settle with the freshly caught object so a
+        // gold-humble target can also suppress deep-sea bonus eggs for this cast.
+        const deepSettlement = this.applyDeepSeaCatchSettlement(userData, fish, castMapContext, rod, e.group_id, harborEffect, deepPreview);
         if (deepSettlement.message) summary.specialEffects.push(deepSettlement.message.trim());
         summary.healthDamage = (summary.healthDamage || 0) + deepSettlement.healthDamage;
         summary.healthCurrent = deepSettlement.health.current;
@@ -4828,16 +4883,18 @@ export class fishing extends plugin {
         if (shouldStopDeepSeaFishing(castMapContext, deepSettlement.health)) break;
       }
 
-      const result = this.buildFastFishingResultPanel(userDisplay, summary, userData, rod, usageOptions);
-      const replyResult = await replyWithPanel(this, result.panel, result.fallback);
-      if (!replyResult?.ok) {
-        await this.reply(`${userDisplay}\n极速钓鱼结果发送失败，本次未扣除次数，也未结算鱼获。请稍后重试。`);
+      if (todayKey !== getFishingDayKey(this.config) || !commitFastFishing({
+        data, userId, baitData, lostItems, groupId: e.group_id, initialBait, initialLost
+      })) {
+        await this.reply(`${userDisplay}\n极速结算前检测到存档变化，本次未写入。次数、鱼饵和鱼获都没有变化，请重新发送 #钓鱼极速版。`);
         return;
       }
 
-      saveFishData(data);
-      saveBaitData(baitData);
-      saveLostItems(lostItems);
+      const result = this.buildFastFishingResultPanel(userDisplay, summary, userData, rod, usageOptions);
+      const replyResult = await replyWithPanel(this, result.panel, result.fallback);
+      if (!replyResult?.ok) {
+        await this.reply(`${userDisplay}\n极速钓鱼已经结算，但结果发送失败。可发送 #今日鱼获 查看记录。`);
+      }
     } finally {
       this.releaseFishingLock(userId);
     }
@@ -4869,35 +4926,45 @@ export class fishing extends plugin {
       }
 
       const todayKey = getFishingDayKey(this.config);
-      const duanwuGift = claimDailyDuanwuZongziGift(userData);
-      const delivery = claimDailyBaitDelivery(userData, todayKey);
-      userData.total += 1;
-      registerCastUsage(this.config, userData, equippedRod, usageOptions);
-      const cast = beginFishingCast(userData, initialMapContext.id);
+      const preview = beginFishingCast({ today: structuredClone(userData.today) }, initialMapContext.id);
       const bait = getEquippedBait(userData);
-      const shopBait = this.consumeShopBait(userData, bait, rod);
-      saveFishData(data);
-
-      const easterEggEffect = getEasterEggEffects(userData);
+      const initialEasterEggEffect = getEasterEggEffects(userData);
       const float = getEquippedFloat(userData);
-      const preCastText = [duanwuGift?.text, delivery?.text, float && `[${float.name}] ${float.scene}`, cast.message]
+      const preCastText = [float && `[${float.name}] ${float.scene}`, preview.message]
         .filter(Boolean).map(text => `${text}\n`).join('');
       const mapIntroText = initialMapContext.isAlternate ? `\n${initialMapContext.castIntro}` : '';
-      await this.reply(`${userDisplay}\n${preCastText}已抛竿，当前航线：${initialMapContext.name}\n当前鱼竿：${rod.name}\n当前鱼饵：${getBaitDisplayName(bait)}${mapIntroText}\n${this.formatHealthText(initialHealth)}\n请稍等片刻...`);
+      const healthLine = initialMapContext.isAlternate ? `\n${this.formatHealthText(initialHealth)}` : '';
+      await this.reply(`${userDisplay}\n${preCastText}${initialMapContext.name} · 已抛竿\n${rod.name} / ${getBaitDisplayName(bait)}${mapIntroText}${healthLine}`);
 
       const minDelay = 1000;
       const maxDelay = 15000;
-      const waitMultiplier = Math.max(0.35, (rod.waitMultiplier || 1) * scaleExternalFishingMultiplier(rod, easterEggEffect.waitMultiplier));
+      const waitMultiplier = Math.max(0.35, (rod.waitMultiplier || 1) * scaleExternalFishingMultiplier(rod, initialEasterEggEffect.waitMultiplier));
       const scaledDelay = Math.max(minDelay, Math.floor((Math.random() * (maxDelay - minDelay) + minDelay) * waitMultiplier));
       await new Promise(resolve => setTimeout(resolve, scaledDelay));
 
       const settleData = this.loadData();
       const settleUser = this.getOrCreateUser(settleData, userId);
       const settleMapContext = this.getUserMapContext(settleUser);
+      if (todayKey !== getFishingDayKey(this.config) || settleMapContext.id !== initialMapContext.id) {
+        return this.reply(`${userDisplay}\n钓鱼日或水域已变，这竿没扣次数和鱼饵。请重新抛竿。`);
+      }
+      if (getEquippedRod(settleUser).id !== equippedRod.id || getEquippedBait(settleUser).id !== bait.id) {
+        return this.reply(`${userDisplay}\n你换了鱼竿或鱼饵，这竿没扣次数和鱼饵。请重新抛竿。`);
+      }
+      if (!registerCastUsage(this.config, settleUser, equippedRod, usageOptions).registered) {
+        return this.reply(getFishingLimitExhaustedText(this.config, settleUser, equippedRod, usageOptions));
+      }
+      settleUser.total += 1;
+      const cast = beginFishingCast(settleUser, settleMapContext.id);
+      const dailyDuanwuGift = claimDailyDuanwuZongziGift(settleUser, todayKey);
+      const dailyDelivery = claimDailyBaitDelivery(settleUser, todayKey);
+      const dailyGiftText = [dailyDuanwuGift?.text, dailyDelivery?.text].filter(Boolean).map(text => `\n${text}`).join('');
+      const settleRod = getDeepSeaRodAttributes(getEquippedRod(settleUser), settleMapContext);
+      const shopBait = this.consumeShopBait(settleUser, bait, settleRod);
+      const easterEggEffect = getEasterEggEffects(settleUser);
       const releaseEchoEffect = getReleaseEchoEffect(settleUser);
       const baitData = loadBaitData();
       const manualBait = this.consumeManualBait(userId, baitData);
-      const settleRod = getDeepSeaRodAttributes(getEquippedRod(settleUser), settleMapContext);
 
       let hiddenPityBonus = 0;
       if (Number(settleUser?.stats?.consecutiveEmpty || 0) >= 9) {
@@ -4917,7 +4984,7 @@ export class fishing extends plugin {
         scaleExternalRarityBias(settleRod, harborEffect.rarityBias)
       );
       const bodyModifiers = mergeFishBodyModifiers(settleRod, shopBait.bodyModifiers, scaleExternalFishBodyModifiers(settleRod, cast.effect));
-      bodyModifiers.id = shopBait.bodyModifiers.id;
+      bodyModifiers.id = shopBait.baitId;
 
       const settleRodTarget = resolveRodTarget(settleUser, settleRod, {
         mapId: settleMapContext.id,
@@ -4946,19 +5013,16 @@ export class fishing extends plugin {
         await this.playDuanwuQuyuanPerformance();
         if (duanwuGift) await this.playDuanwuEasterEggGiftPerformance(duanwuGift.fish);
         const giftText = duanwuGift ? `\n${duanwuGift.resultText}` : '';
-        await this.reply(`${userDisplay}\n${duanwuEvent.resultText}${giftText}\n今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}${manualBait.message}${shopBait.message}${easterEggMsg}${this.formatAchievementUnlocks(unlocked)}`);
-        await this.playRandomFishingStory(settleData, settleUser, settleMapContext, e.group_id, userDisplay, userId);
+        await this.reply(`${userDisplay}${dailyGiftText}\n${duanwuEvent.resultText}${giftText}\n今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}${manualBait.message}${shopBait.message}${easterEggMsg}${this.formatAchievementUnlocks(unlocked)}`);
+        await this.playRandomFishingStory(todayKey, settleMapContext, e.group_id, userDisplay, userId, e);
         return;
       }
 
-      const failResult = missedCatch ? await this.getRandomFailResult(userId, e.group_id, e, null, { userData: settleUser, mapContext: settleMapContext }) : null;
+      const failResult = missedCatch ? this.getRandomFailResult(userId, e.group_id, e, null, { userData: settleUser, mapContext: settleMapContext }) : null;
       const rescuedCatch = failResult?.type === 'empty_hook' && Math.random() < failRescueChance;
       const rescuedCatchFakeFailMessage = rescuedCatch
         ? failProtectionFakeFailMessages[Math.floor(Math.random() * failProtectionFakeFailMessages.length)]
         : '';
-      if (rescuedCatch) {
-        await this.reply(`${userDisplay}\n${rescuedCatchFakeFailMessage}`);
-      }
       if (missedCatch && !rescuedCatch) {
         this.applyXianyuFailRecycleMessage(settleData, failResult, userId, e);
         const mapEventText = this.getMapEventInteractionText(settleUser, failResult, settleMapContext, e.group_id);
@@ -4968,8 +5032,8 @@ export class fishing extends plugin {
         settleUser.achievementCatchRateBonus = getAchievementCatchRateBonus(settleUser);
         settleUser.achievementDailyCastBonus = getAchievementDailyCastBonus(settleUser);
         saveFishData(settleData);
-        await this.reply(`${userDisplay}\n${failResult.message}${mapEventText}${deepRodCost.message}\n${this.formatHealthText(deepRodCost.health)}\n今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}${manualBait.message}${shopBait.message}${easterEggMsg}${this.formatAchievementUnlocks(unlocked)}`);
-        await this.playRandomFishingStory(settleData, settleUser, settleMapContext, e.group_id, userDisplay, userId);
+        await this.reply(`${userDisplay}${dailyGiftText}\n${failResult.message}${mapEventText}${deepRodCost.message}\n${this.formatHealthText(deepRodCost.health)}\n今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}${manualBait.message}${shopBait.message}${easterEggMsg}${this.formatAchievementUnlocks(unlocked)}`);
+        await this.playRandomFishingStory(todayKey, settleMapContext, e.group_id, userDisplay, userId, e);
         return;
       }
 
@@ -4993,24 +5057,26 @@ export class fishing extends plugin {
         saveFishData(settleData);
         await this.handleDeepSeaEscapePerformance(fish, settleMapContext);
         await this.reply(
-          `${userDisplay}\n` +
+          `${userDisplay}${dailyGiftText}\n` +
           `这条 ${fish.rarity} 鱼：${fish.name} 已经逃回深海，未能收入鱼缸。` +
           `${deepEscapeSettlement.message}\n${this.formatHealthText(deepEscapeSettlement.health)}\n` +
           `今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}` +
           `${manualBait.message}${shopBait.message}${easterEggMsg}${this.formatAchievementUnlocks(unlocked)}`
         );
-        await this.playRandomFishingStory(settleData, settleUser, settleMapContext, e.group_id, userDisplay, userId);
+        await this.playRandomFishingStory(todayKey, settleMapContext, e.group_id, userDisplay, userId, e);
         return;
       }
       const specialRodEffect = this.applySpecialRodCatchEffect(settleUser, fish);
       const suppressExtraCoinBonuses = specialRodEffect.suppressExtraCoinBonuses;
       const { fishWithTimestamp, tankUpdateMsg, seasonalResult } = this.addCaughtFishToUser(settleUser, fish, { dateKey: getFishingDayKey(this.config) });
-      const deepSettlement = this.applyDeepSeaCatchSettlement(settleUser, fishWithTimestamp, settleMapContext, settleRod, e.group_id, harborEffect, deepPreview);
+      // Keep the one-cast-only special-rod marker out of the fish record while
+      // still applying its settlement rule to the current catch.
+      const deepSettlement = this.applyDeepSeaCatchSettlement(settleUser, fish, settleMapContext, settleRod, e.group_id, harborEffect, deepPreview);
       resetEmptyCastStreak(settleUser);
       settleUser.stats.lastCatchRarity = fishWithTimestamp.rarity;
 
       const resultIntroMsg = rescuedCatch
-        ? '但你猛的一提，看似空钩的一口被稳住了，鱼钩重新咬牢，成功上鱼。\n'
+        ? '再一收线，鱼还在钩上！\n'
         : '';
       let signalMsg = '';
       if (seasonalResult?.newFloat) {
@@ -5041,11 +5107,11 @@ export class fishing extends plugin {
       const easterEggCoinBonusRate = scaleExternalFishingValue(settleRod, easterEggEffect.catchCoinBonusRate);
       if (!suppressExtraCoinBonuses && easterEggCoinBonus > 0) {
         settleUser.coins += easterEggCoinBonus;
-        signalMsg += '\n[彩蛋加成] 本次收获被悄悄抬高了一截。';
+        signalMsg += '\n[彩蛋加成] 本次额外鱼蛋已结算。';
       }
       if (!suppressExtraCoinBonuses && easterEggCoinBonusRate > 0) {
         settleUser.coins += Math.floor(getFishSellValue(fishWithTimestamp) * easterEggCoinBonusRate);
-        signalMsg += '\n[彩蛋加成] 本次收获被悄悄抬高了一截。';
+        signalMsg += '\n[彩蛋加成] 本次额外鱼蛋已结算。';
       }
       if (specialRodEffect.message) {
         signalMsg += specialRodEffect.message;
@@ -5055,15 +5121,16 @@ export class fishing extends plugin {
       settleUser.achievementCatchRateBonus = getAchievementCatchRateBonus(settleUser);
       settleUser.achievementDailyCastBonus = getAchievementDailyCastBonus(settleUser);
       saveFishData(settleData);
+      if (rescuedCatch) await this.reply(`${userDisplay}\n${rescuedCatchFakeFailMessage}`);
       await this.handleSpecialFishEvent(fish, settleMapContext);
       await this.reply(
-        `${userDisplay}\n` +
+        `${userDisplay}${dailyGiftText}\n` +
         resultIntroMsg +
-        `恭喜！你钓到了一条 ${fishWithTimestamp.rarity} 鱼：${fishWithTimestamp.name}\n` +
+        `钓到 ${rarityLabel(fishWithTimestamp.rarity)}鱼：${fishWithTimestamp.name}\n` +
         `长度：${fishWithTimestamp.length}cm，重量：${fishWithTimestamp.weight}kg${tankUpdateMsg}\n` +
         `${deepSettlement.message}\n${this.formatHealthText(deepSettlement.health)}\n今日钓鱼次数：${getFishingLimitText(this.config, settleUser, getEquippedRod(settleUser), usageOptions)}${manualBait.message}${shopBait.message}${easterEggMsg}${signalMsg}${this.formatAchievementUnlocks(unlocked)}`
       );
-      await this.playRandomFishingStory(settleData, settleUser, settleMapContext, e.group_id, userDisplay, userId);
+      await this.playRandomFishingStory(todayKey, settleMapContext, e.group_id, userDisplay, userId, e);
     } finally {
       this.releaseFishingLock(userId);
     }
@@ -5251,7 +5318,7 @@ export class fishing extends plugin {
       : `\n水域回响：${echoResult?.tierAfter?.name || '静水'}。${echoResult?.tierAfter?.description || ''}`;
     const giftText = gifts.length ? `\n${gifts.join('；')}。` : '';
     saveFishData(data);
-    await this.reply(`${userDisplay}\n已放生 ${namesText}。${promotionText}${giftText}\n可用 #放生回响 查看水域回应。`);
+    await this.reply(`${userDisplay}\n已放生 ${namesText}。${promotionText}${giftText}\n可用 #放生回响 查看当前效果。`);
   }
 
   async showReleaseEcho(e) {
@@ -5262,11 +5329,11 @@ export class fishing extends plugin {
     const status = getReleaseEchoStatus(userData);
     const effect = getReleaseEchoEffect(userData);
     const nextText = status.nextTier
-      ? `下一道水声：${status.nextTier.name}`
-      : '海歌已入海，后续放生仍会留下回礼。';
+      ? `下一阶段：${status.nextTier.name}`
+      : '已到最高阶段，后续放生仍会按周期获得奖励。';
     const recentText = status.lastRarity
-      ? `最近一次回声来自${rarityLabel(status.lastRarity)}鱼。`
-      : '还没有记录到最近的放生回声。';
+      ? `最近一次放生的是${rarityLabel(status.lastRarity)}鱼。`
+      : '还没有最近的放生记录。';
     const sections = buildCardGridSections(applyGroupThemes([
       {
         group: '水域回响',
@@ -5290,18 +5357,18 @@ export class fishing extends plugin {
         ]
       },
       {
-        group: '当前回应',
+        group: '当前效果',
         list: [
           {
             badge: '鱼群',
-            title: '鱼群会回应你的脚步',
+            title: '放生效果已生效',
             desc: '水域亲和会在抛竿时持续生效，不需要额外装备。',
             tone: status.tier.level >= 1 ? 'positive' : 'neutral'
           },
           {
             badge: '潮礼',
-            title: status.nextTier ? '阶段晋阶会有潮礼' : '海歌之后仍有回礼',
-            desc: '回礼会自动放进你的钓鱼券或鱼饵库存。',
+            title: status.nextTier ? '阶段提升会发放奖励' : '最高阶段仍有周期奖励',
+            desc: '奖励会自动加入钓鱼券或鱼饵库存。',
             meta: '不占鱼缸，也不会打断正常钓鱼。',
             tone: 'amber'
           }
@@ -5319,8 +5386,8 @@ export class fishing extends plugin {
           },
           {
             badge: '听',
-            title: '让水域自己讲故事',
-            desc: '不同稀有度会留下不同重量的回声，但具体回应不会提前写在面板上。',
+            title: '放生规则',
+            desc: '不同稀有度提供不同进度，具体门槛不在面板展示。',
             tone: 'note',
             fullWidth: true
           }
@@ -5337,7 +5404,7 @@ export class fishing extends plugin {
       recentText,
       '',
       '玩法：#放生鱼 1 2 3',
-      '放生会积累水域亲和，阶段晋阶和后续回礼都会自动结算。'
+      '放生会累积水域亲和。阶段提升与后续周期奖励会自动结算。'
     ].join('\n');
     saveFishData(data);
     await replyWithPanel(this, {
@@ -5345,7 +5412,7 @@ export class fishing extends plugin {
       title: '放生回响',
       subtitle: `${status.tier.name} | ${status.tier.description}`,
       sections,
-      footer: '使用 #放生鱼 配合鱼缸序号，让水域继续回应你。'
+      footer: '使用 #放生鱼 继续累积放生进度。'
     }, fallback);
   }
 
@@ -5355,10 +5422,6 @@ export class fishing extends plugin {
     const parsed = this.parseGiftFishCommand(e);
     if (parsed.error) {
       await this.reply(`${userDisplay}\n${parsed.error}`);
-      return;
-    }
-    if (parsed.rarity === EASTER_EGG_RARITY && getOwnedEasterEggCollection(userData).includes(parsed.name)) {
-      await this.reply(`${userDisplay}\n${parsed.name} 已经在彩蛋收藏里，彩蛋鱼不会重复获得，建议换一个还没收集到的目标。`);
       return;
     }
     const { targetUserId, selector } = parsed;
@@ -5398,13 +5461,19 @@ export class fishing extends plugin {
     targetData.fishTank.push(giftedFish);
     const seasonal = recordSeasonalFishCatch(targetData, giftedFish, { dateKey: getFishingDayKey(this.config), fishTypesMap: this.fishTypes });
     addFishHistory(targetData, giftedFish);
+    const targetUnlocked = scanAchievements(targetData, this.fishTypes);
+    targetData.achievementCatchRateBonus = getAchievementCatchRateBonus(targetData);
+    targetData.achievementDailyCastBonus = getAchievementDailyCastBonus(targetData);
     saveFishData(data);
     const targetDisplay = getDisplayNameForUser(e, targetUserId);
+    const targetAchievementText = this.formatAchievementUnlocks(targetUnlocked)
+      .replace(/^\n\[钓鱼成就\]\s*/, '');
     await this.reply(
       `${userDisplay}\n已将 ${giftedFish.name}（${giftedFish.rarity}）赠送给 ${targetDisplay}。` +
       `\n鱼缸序号 ${resolved.displayIndex + 1} 已转出，对方会在鱼缸里收到这条鱼。` +
       (seasonal.newFloat ? `\n对方集齐赛季图鉴，永久解锁「${seasonal.newFloat.name}」。` : '') +
-      (seasonal.rewardGranted ? '\n对方已获赛季免费祈愿。' : '')
+      (seasonal.rewardGranted ? '\n对方已获赛季免费祈愿。' : '') +
+      (targetAchievementText ? `\n对方成就已结算：${targetAchievementText}` : '')
     );
   }
 
@@ -5642,14 +5711,17 @@ export class fishing extends plugin {
     }
     saveWorldState(world);
     userData.coins -= amount;
+    markHarborDonationResourceSaved(userData, transaction.id);
     saveFishData(data);
     const committed = commitHarborDonation(world, transaction.id);
     if (!committed) {
-      await this.reply(`${userDisplay}\n渔港建设进入待恢复状态，请勿重复捐赠；插件会在下一条钓鱼指令时自动完成结算。`);
+      await this.reply(`${userDisplay}\n渔港建设进入待恢复状态，请勿重复捐赠。插件会自动恢复这笔结算。`);
       return;
     }
     const { result } = committed;
     saveWorldState(world);
+    clearHarborDonationResourceSaved(userData, transaction.id);
+    saveFishData(data);
     const levelText = result.levelAfter > result.levelBefore ? `\n渔港升级：Lv.${result.levelBefore} -> Lv.${result.levelAfter}` : '';
     const buffText = result.buffExtensionUnits > 0
       ? result.buffExtendedMs > 0
@@ -5711,14 +5783,17 @@ export class fishing extends plugin {
       return;
     }
     removeOwnedFish(userData, fish, { today: true, tank: false });
+    markHarborDonationResourceSaved(userData, transaction.id);
     saveFishData(data);
     const committed = commitHarborDonation(world, transaction.id);
     if (!committed) {
-      await this.reply(`${userDisplay}\n渔港捐鱼进入待恢复状态，请勿重复操作；插件会在下一条钓鱼指令时自动完成结算。`);
+      await this.reply(`${userDisplay}\n渔港捐鱼进入待恢复状态，请勿重复操作。插件会自动恢复这笔结算。`);
       return;
     }
     const { result } = committed;
     saveWorldState(world);
+    clearHarborDonationResourceSaved(userData, transaction.id);
+    saveFishData(data);
     const levelText = result.levelAfter > result.levelBefore ? `\n渔港升级：Lv.${result.levelBefore} -> Lv.${result.levelAfter}` : '';
     const notice = `${userDisplay} 已将 ${fish.name}（${fish.rarity}）捐给渔港，获得 ${points} 建设值。${levelText} 捐鱼不增加繁荣 Buff 时间。`;
     const panel = this.buildHarborPanel(e, world, e.group_id, { notice });
@@ -6112,7 +6187,7 @@ async checkEasterEggCollection(e) {
         : '这次倒是没有别的鱼影挤进来';
     await this.reply(
       `${userDisplay}\n${rod.name} 已在${mapContext.name}指定目标：${parsed.name}（${parsed.rarity}）。\n` +
-      `金线已经记住了它的水纹，${intruderText}，水面一下子热闹了些。\n` +
+      `金线已锁定该鱼种，${intruderText}。\n` +
       `接下来钓到 ${parsed.rarity} 鱼时，${parsed.name} 在同稀有度里的出现感会大大增加；命中真正目标奖励 +${profile.rewardCoins} 鱼蛋；今天的目标调整次数已用完。`
     );
   }
@@ -6175,7 +6250,7 @@ async checkEasterEggCollection(e) {
         group: '深海逃鱼',
         list: [{
           badge: '保底',
-          title: rescueAvailable.length ? `今日有 ${rescueAvailable.length} 条回声待处理` : '今日暂无逃鱼回声',
+          title: rescueAvailable.length ? `今日有 ${rescueAvailable.length} 条逃脱鱼待处理` : '今天没有逃脱鱼记录',
           desc: '血条不足而逃走的鱼会在次日短暂留下，可选择付费收回或放生。',
           meta: rescueAvailable.length ? '使用 #深海保底 查看列表' : '生命值不足时会自动记录',
           tone: rescueAvailable.length ? 'warning' : 'neutral',
@@ -6223,8 +6298,8 @@ async checkEasterEggCollection(e) {
           title: releaseEchoStatus.tier.name,
           desc: releaseEchoEffect.summary,
           meta: releaseEchoStatus.nextTier
-            ? `下一道水声：${releaseEchoStatus.nextTier.name} | 使用 #放生回响 查看详情`
-            : '海歌仍会在后续放生中留下回礼 | 使用 #放生回响 查看详情',
+            ? `下一阶段：${releaseEchoStatus.nextTier.name} | 使用 #放生回响 查看详情`
+            : '后续放生会按周期获得奖励 | 使用 #放生回响 查看详情',
           tone: releaseEchoStatus.tier.level > 0 ? 'sky' : 'note',
           fullWidth: true
         }]
@@ -6265,7 +6340,7 @@ async checkEasterEggCollection(e) {
       ...sortedFish.map((fish, index) => formatFishLine(fish, index)),
       `鱼缸容量：${userData.fishTank.length}/${userData.tankCapacity}`,
       this.formatHealthText(health),
-      ...(hasDeepSeaRescueGuarantee(userData) ? [`深海逃鱼回声：${rescueAvailable.length} 条（使用 #深海保底 查看）`] : []),
+      ...(hasDeepSeaRescueGuarantee(userData) ? [`深海逃脱鱼记录：${rescueAvailable.length} 条（使用 #深海保底 查看）`] : []),
       `鱼缸等级：${userData.tankLevel || 0}/${MAX_TANK_LEVEL}`,
       `升级进度：${progressText}`,
       `今日钓鱼次数：${getFishingLimitText(this.config, userData, rod, getFishingUsageOptions(this.config))}`,
@@ -6282,7 +6357,7 @@ async checkEasterEggCollection(e) {
       title: ownerTitle,
       subtitle: `当前鱼竿：${rod.name} | 当前鱼饵：${getBaitDisplayName(getEquippedBait(userData))} | 鱼蛋 ${userData.coins}`,
       sections,
-      footer: `总钓鱼次数：${userData.total || 0} | 彩蛋加成：${describeEasterEggEffects(userData)} | #放生回响 查看水域回应`
+      footer: `总钓鱼次数：${userData.total || 0} | 彩蛋加成：${describeEasterEggEffects(userData)} | #放生回响 查看当前效果`
     }, fallbackText);
   }
 
@@ -6451,7 +6526,7 @@ async checkEasterEggCollection(e) {
     const grandName = result.grandPlugin?.name || '限定愿品';
     const grandStatus = result.grandAvailableAfter
       ? `大奖进度 ${result.pityAfter}/${result.pityLimit || 100}`
-      : '当前限定愿品已获得，留些机会给没遇见它的钓友吧';
+      : '当前限定愿品已获得，保底进度不再累计。';
     const rewardLines = result.results.map((item, index) => {
       const reward = item.reward || {};
       const prefix = item.isGrandPrize ? (item.pityHit ? '保底牵引' : '限定愿品') : `愿${index + 1}`;
@@ -6470,7 +6545,7 @@ async checkEasterEggCollection(e) {
           },
           {
             badge: '限定',
-            title: grandCount > 0 ? `相遇 ${grandCount} 次` : '擦肩而过',
+            title: grandCount > 0 ? `获得 ${grandCount} 次` : '本次未获得限定愿品',
             desc: grandName,
             meta: grandStatus,
             tone: grandCount > 0 ? 'legendary' : 'neutral'
@@ -6503,7 +6578,7 @@ async checkEasterEggCollection(e) {
       panel: {
         key: `fish-lottery-${getNowTimestamp()}`,
         title: '钓鱼祈愿结果',
-        subtitle: grandCount > 0 ? `${grandName} 已经入账` : '水面轻轻晃了一下',
+        subtitle: grandCount > 0 ? `${grandName} 已加入库存` : '本次未获得限定愿品',
         sections: buildCardGridSections(groups, { badgePrefix: '愿' }),
         footer: '继续使用：#钓鱼祈愿 / #钓鱼祈愿10 / #钓鱼十连 / #钓鱼祈愿清单 / #钓鱼祈愿大奖 大奖名'
       },
@@ -6521,7 +6596,7 @@ async checkEasterEggCollection(e) {
     const pityLimit = Math.max(1, Number(pool.config.grandPrize.pityDraws || 100));
     const grandStatusText = grandAvailable
       ? `大奖进度 ${pityNow}/${pityLimit}`
-      : '当前限定愿品已获得，留些机会给没遇见它的钓友吧';
+      : '当前限定愿品已获得，保底进度不再累计。';
     const grandRate = grandAvailable ? Number(pool.config.grandPrize.rate || 0) : 0;
     const regularRateTotal = grandAvailable ? Math.max(0, 1 - grandRate) : 1;
     const regularWeightTotal = pool.regularRewards
@@ -6561,8 +6636,8 @@ async checkEasterEggCollection(e) {
             badge: '限定',
             title: pool.grandPlugin?.name || '暂未开放',
             desc: grandAvailable
-              ? `${pool.grandPlugin?.description || '限定愿品正在水面下等待'}`
-              : '你已经获得过当前限定愿品，留些机会给没遇见它的钓友吧。',
+              ? `${pool.grandPlugin?.description || '限定愿品已加入本期愿池。'}`
+              : '你已经获得过当前限定愿品，本期不再重复发放。',
             meta: grandAvailable ? `${grandStatusText} | 概率约 ${formatLotteryProbability(grandRate)}` : grandStatusText,
             tone: 'legendary',
             fullWidth: true
@@ -6642,7 +6717,6 @@ async checkEasterEggCollection(e) {
       return;
     }
     const unlocked = this.refreshAchievements(data, userId);
-    saveFishData(data);
     const view = this.buildLotteryResultPanel(userDisplay, userData, result);
     const achievementText = this.formatAchievementUnlocks(unlocked).replace(/^\n/, '');
     if (achievementText) {
@@ -6939,7 +7013,7 @@ async checkEasterEggCollection(e) {
       `材料鱼：${fish.name} | ${fish.length}cm / ${fish.weight}kg`,
       `将炼成：${recipe.name}`,
       `状态：${owned ? '已拥有' : '未拥有'}${crafted ? ' | 已炼过' : ''}`,
-      `手感描述：${recipe.description}`,
+      `效果说明：${recipe.description}`,
       { type: 'html-block', html: buildRodTraitHtml(recipe) }
     ];
     const fallback = [
@@ -6947,7 +7021,7 @@ async checkEasterEggCollection(e) {
       `材料鱼：${fish.name} | ${fish.length}cm / ${fish.weight}kg`,
       `将炼成：${recipe.name}`,
       `状态：${owned ? '已拥有' : '未拥有'}${crafted ? ' | 已炼过' : ''}`,
-      `手感描述：${recipe.description}`,
+      `效果说明：${recipe.description}`,
       ...traitLines,
       '使用：#炼竿 该鱼序号 或 #炼竿 legendary鱼名'
     ].join('\n');
@@ -7266,7 +7340,7 @@ async checkEasterEggCollection(e) {
       `状态：${owned ? '已拥有' : '未拥有'}${rod.id === getEquippedRod(userData).id ? ' | 当前装备' : ''}`,
       sourceLine,
       targetLine,
-      `手感描述：${rod.description}`,
+      `效果说明：${rod.description}`,
       { type: 'html-block', html: buildRodTraitHtml(rod, { rodTarget }) }
     ].filter(Boolean);
     const fallback = [
@@ -7275,7 +7349,7 @@ async checkEasterEggCollection(e) {
       `状态：${owned ? '已拥有' : '未拥有'}${rod.id === getEquippedRod(userData).id ? ' | 当前装备' : ''}`,
       sourceLine,
       targetLine,
-      `手感描述：${rod.description}`,
+      `效果说明：${rod.description}`,
       ...traitLines
     ].filter(Boolean).join('\n');
 
@@ -7284,7 +7358,7 @@ async checkEasterEggCollection(e) {
       title: '鱼竿详情',
       subtitle: rod.name,
       sections,
-      footer: '词条以倾向展示，实际手感以抛竿为准。'
+      footer: '实际结果受概率影响，按抛竿结算。'
     }, fallback);
   }
 
@@ -7381,7 +7455,7 @@ async checkEasterEggCollection(e) {
     }
     userData.equippedRod = rod.id;
     saveFishData(data);
-    await this.reply(`${userDisplay}\n已换上 ${rod.name}。\n手感：${rod.description}`);
+    await this.reply(`${userDisplay}\n已换上 ${rod.name}。\n效果：${rod.description}`);
   }
 
   async handleBaitCommand(e) {
@@ -7559,7 +7633,7 @@ async checkEasterEggCollection(e) {
       `状态：${bait.isDefault ? '默认鱼饵' : inventory > 0 ? `持有 ${inventory} 份` : '未持有'}${isEquipped ? ' | 当前装备' : ''}`,
       getBaitAcquireText(bait),
       sourceText,
-      `手感描述：${baitDescription}`,
+      `效果说明：${baitDescription}`,
       { type: 'html-block', html: buildBaitTraitHtml(bait) }
     ].filter(Boolean);
     const fallback = [
@@ -7568,7 +7642,7 @@ async checkEasterEggCollection(e) {
       `状态：${bait.isDefault ? '默认鱼饵' : inventory > 0 ? `持有 ${inventory} 份` : '未持有'}${isEquipped ? ' | 当前装备' : ''}`,
       getBaitAcquireText(bait),
       sourceText,
-      `手感描述：${baitDescription}`,
+      `效果说明：${baitDescription}`,
       ...traitLines
     ].filter(Boolean).join('\n');
 
@@ -7577,7 +7651,7 @@ async checkEasterEggCollection(e) {
       title: '鱼饵详情',
       subtitle: baitName,
       sections,
-      footer: '词条以倾向展示，实际手感以抛竿为准。'
+      footer: '实际结果受概率影响，按抛竿结算。'
     }, fallback);
   }
 
@@ -7663,7 +7737,7 @@ async checkEasterEggCollection(e) {
     }
     userData.equippedBait = bait.id;
     saveFishData(data);
-    await this.reply(`${userDisplay}\n已换上 ${getBaitDisplayName(bait)}。\n手感：${getBaitDisplayDescription(bait)}`);
+    await this.reply(`${userDisplay}\n已换上 ${getBaitDisplayName(bait)}。\n效果：${getBaitDisplayDescription(bait)}`);
   }
 
   async showDailySignal(e) {

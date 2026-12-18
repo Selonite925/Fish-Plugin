@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 
 import { mergeChangedRecords, readJson, writeJson } from '../lib/storage.js';
 
@@ -71,6 +72,72 @@ try {
   assert.deepEqual(JSON.parse(fs.readFileSync(unrecoverableFile, 'utf8')), { clean: true });
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
+}
+
+const commitRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-fast-commit-'));
+try {
+  const libDir = path.join(commitRoot, 'lib');
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.writeFileSync(path.join(commitRoot, 'package.json'), '{"type":"module"}');
+  for (const name of ['constants.js', 'storage.js']) {
+    fs.copyFileSync(new URL('../lib/' + name, import.meta.url), path.join(libDir, name));
+  }
+  const storage = await import(pathToFileURL(path.join(libDir, 'storage.js')).href);
+  const constants = await import(pathToFileURL(path.join(libDir, 'constants.js')).href);
+  const initialFish = {
+    player: { coins: 10, today: { count: 0 } },
+    bystander: { coins: 20 }
+  };
+  storage.saveFishData(initialFish);
+  storage.saveBaitData({ player: { remainingCasts: 2 } });
+  storage.saveLostItems({ group: [{ itemName: '旧盒子' }] });
+
+  const local = storage.loadFishData();
+  const bait = storage.loadBaitData();
+  const lost = storage.loadLostItems();
+  const initialBait = structuredClone(bait.player);
+  const initialLost = structuredClone(lost.group);
+  local.player.coins += 30;
+  local.player.today.count = 2;
+  bait.player.remainingCasts = 0;
+  lost.group = [];
+  assert.equal(storage.commitFastFishing({
+    data: local, userId: 'player', baitData: bait, lostItems: lost, groupId: 'group', initialBait, initialLost
+  }), true);
+  assert.deepEqual(storage.loadFishData(), {
+    player: { coins: 40, today: { count: 2 } },
+    bystander: { coins: 20 }
+  });
+  assert.equal(storage.loadBaitData().player.remainingCasts, 0);
+  assert.deepEqual(storage.loadLostItems().group, []);
+
+  const stale = storage.loadFishData();
+  const current = storage.loadFishData();
+  current.player.coins = 999;
+  storage.saveFishData(current);
+  stale.player.coins = 70;
+  assert.equal(storage.commitFastFishing({
+    data: stale, userId: 'player', baitData: storage.loadBaitData(), lostItems: storage.loadLostItems(),
+    groupId: 'group', initialBait: storage.loadBaitData().player, initialLost: storage.loadLostItems().group
+  }), false);
+  assert.equal(storage.loadFishData().player.coins, 999);
+
+  const baitStale = storage.loadFishData();
+  const baitBefore = storage.loadBaitData();
+  const lostBefore = storage.loadLostItems();
+  const baitChangedElsewhere = storage.loadBaitData();
+  baitChangedElsewhere.player.remainingCasts = 1;
+  storage.saveBaitData(baitChangedElsewhere);
+  baitStale.player.coins = 80;
+  assert.equal(storage.commitFastFishing({
+    data: baitStale, userId: 'player', baitData: baitBefore, lostItems: lostBefore, groupId: 'group',
+    initialBait: baitBefore.player, initialLost: lostBefore.group
+  }), false);
+  assert.equal(storage.loadFishData().player.coins, 999);
+  assert.equal(storage.loadBaitData().player.remainingCasts, 1);
+  assert.ok(fs.existsSync(constants.FISH_DATA_FILE));
+} finally {
+  fs.rmSync(commitRoot, { recursive: true, force: true });
 }
 
 console.log('atomic JSON write, recovery, and concurrent player merge ok');

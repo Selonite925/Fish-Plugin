@@ -75,6 +75,30 @@ try {
   assert.match(await send('#浮漂'), /使用中/);
   assert.match(await send('#换漂 卸下'), /已卸下/);
   assert.match(await send('#换漂 午夜订单'), /已装备/);
+
+  const switcher = createDefaultUserData();
+  switcher.rodsOwned.push('quick');
+  switcher.equippedRod = 'starter';
+  saveFishData({ ...loadFishData(), switcher });
+  let swapDuringCast = true;
+  game.reply = async message => {
+    messages.push(message);
+    if (swapDuringCast && String(message).includes('已抛竿')) {
+      swapDuringCast = false;
+      const latest = loadFishData();
+      latest.switcher.equippedRod = 'quick';
+      saveFishData(latest);
+    }
+    return { message_id: String(messages.length) };
+  };
+  const index = messages.length;
+  await game.startFishing({ user_id: 'switcher', msg: '#钓鱼' });
+  const cancelled = messages.slice(index).join('\n');
+  const switched = loadFishData().switcher;
+  assert.match(cancelled, /换了鱼竿/);
+  assert.equal(switched.today.count, 0);
+  assert.equal(switched.total, 0);
+  assert.equal(switched.equippedRod, 'quick');
   console.log('Isolated manual, fast, rerun, float and daily reset commands ok');
 } finally {
   Math.random = originalRandom;
