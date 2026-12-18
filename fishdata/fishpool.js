@@ -249,6 +249,38 @@ export const fishTypes = {
   '？': mysteryFish
 };
 
+// 日期统一读取赛季目录。每行依次是鱼名、长度下限/上限和重量下限/上限。
+function addSeasonFish(eventId, groups) {
+  for (const [rarity, entries] of Object.entries(groups)) {
+    for (const [name, min, max, light, heavy] of entries) {
+      fishTypes[rarity].push({ name, size: { min, max }, weight: { min: light, max: heavy }, seasonal: { eventId } });
+    }
+  }
+}
+
+addSeasonFish('winter_festival_2026', {
+  common: [['糖霜鳀', 6, 16, 0.01, 0.07], ['松针小鲫', 10, 26, 0.08, 0.45]],
+  uncommon: [['围巾鳟', 25, 70, 0.4, 5], ['炉火红鲷', 30, 85, 0.7, 9]],
+  rare: [['冰花玻璃鲈', 35, 90, 0.9, 12], ['驯铃鳕', 50, 130, 2, 25]],
+  epic: [['平安夜巡鲟', 150, 320, 30, 240]]
+});
+
+addSeasonFish('first_light_2027', {
+  common: [['晨雾银鱼', 5, 14, 0.01, 0.06], ['日历鲫', 15, 36, 0.1, 1], ['霜瓦鳑鲏', 4, 10, 0.01, 0.04]],
+  uncommon: [['破冰鳟', 25, 75, 0.6, 6], ['初阳红鳍', 20, 52, 0.3, 3], ['铜钟鲤', 32, 88, 0.8, 12]],
+  rare: [['长夜蓝鳕', 45, 120, 2, 19], ['雪线旗鲷', 50, 123, 3, 21], ['冻河镜鳗', 48, 158, 1, 14]],
+  epic: [['霜河披甲鲟', 130, 310, 28, 210], ['云海金背鲑', 90, 185, 11, 73]],
+  legendary: [['元旦曙光鲸', 660, 1650, 3200, 32000]]
+});
+
+addSeasonFish('lantern_2027', {
+  common: [['剪纸金鱼', 6, 20, 0.02, 0.22], ['灯谜鲫', 11, 32, 0.1, 0.85], ['糯米银鳀', 5, 16, 0.01, 0.07]],
+  uncommon: [['朱砂福鲤', 28, 80, 0.7, 9], ['花市锦鲷', 27, 74, 0.6, 6], ['团子河豚', 14, 42, 0.2, 2.5]],
+  rare: [['走马灯鳊', 40, 95, 1, 13], ['焰尾龙鲈', 51, 132, 3, 26]],
+  epic: [['百戏舞狮鲶', 110, 280, 22, 170]],
+  legendary: [['万家灯火龙鱼', 240, 590, 90, 650]]
+});
+
 export const fishRarityByName = Object.fromEntries(
   Object.entries(fishTypes).flatMap(([rarity, list]) =>
     (list || []).map(fish => [fish.name, rarity])

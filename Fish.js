@@ -143,7 +143,11 @@ import {
   sendFishingStoryMessage
 } from './lib/fishing-interactions.js';
 import { formatAchievementList, getAchievementCatchRateBonus, getAchievementDailyCastBonus, getCollectionStats, scanAchievements } from './lib/achievements.js';
-import { ensureDailySignal } from './lib/signals.js';
+import {
+  beginFishingCast, ensureDailySignal, getSignalProgress, recordSignalHit,
+  selectSignalFish, SIGNAL_RUN_CASTS, SIGNAL_RUN_RATE
+} from './lib/signals.js';
+import { getCastEffect } from './lib/cast-effects.js';
 import { ensureResourceDirs, replyWithPanel } from './lib/panel.js';
 import {
   formatLotteryProbability,
@@ -245,10 +249,15 @@ import {
 } from './lib/command-parsers.js';
 import { FISH_COMMAND_RULES } from './lib/command-rules.js';
 import {
-  ensureSeasonalCollections,
   getActiveSeason,
   getHistoricalSeasons,
+  getEquippedFloat,
+  getRerunChoices,
   getSeasonProgress,
+  selectMissingSeasonFish,
+  SEASON_FLOATS,
+  SEASON_CATALOG,
+  unlockSeasonFloats,
   recordSeasonalFishCatch
 } from './lib/seasonal-fish.js';
 import {
@@ -368,7 +377,9 @@ const HELP_GROUPS = [
   {
     group: '活动与进阶',
     list: [
-      { title: '#限时鱼讯', desc: '查看当天高活跃鱼讯与命中奖励。' },
+      { title: '#鱼汛 / #限时鱼讯', desc: '看今日鱼群和状态。每片水域命中两种目标会引来鱼群涌动。' },
+      { title: '#赛季复刻', desc: '用命中鱼讯积攒的潮印补齐往季缺鱼。' },
+      { title: '#浮漂 / #换漂 1', desc: '查看、装备集齐赛季图鉴获得的永久浮漂。' },
       { title: '#彩蛋收藏', desc: '查看已收集彩蛋、当前生效项和待切换项。' },
       { title: '#切换彩蛋 1 / #装备彩蛋 1', desc: '按彩蛋收藏列表序号或名称安排切换；每天只能安排一次，次日生效。' },
       { title: '#钓鱼祈愿 / #钓鱼祈愿10 / #钓鱼十连 / #钓鱼祈愿清单', desc: '100鱼蛋祈愿1次，可获得限定鱼竿、限定鱼饵和免费祈愿。' },
@@ -676,6 +687,12 @@ function getSignalRodBonusCoins(rod, fish) {
     return Math.round(getFishSellValue(fish) / 3);
   }
   return Number(rod.signalBonusCoins || 0);
+}
+
+function settleSignalCatch(user, signal, fish, rod, harbor, echo, suppressed) {
+  const coins = suppressed ? 0 : signal.bonusCoins + getSignalRodBonusCoins(rod, fish) +
+    scaleExternalCoinReward(rod, harbor.signalBonusCoins) + scaleExternalCoinReward(rod, echo.signalBonusCoins);
+  return recordSignalHit(user, fish.mapId, signal, fish, Math.floor(coins));
 }
 
 function rarityLabel(rarity) {
@@ -1696,7 +1713,6 @@ export class fishing extends plugin {
     let changed = normalizeAllUsers(data);
     const fishingDay = getFishingDayKey(this.config);
     for (const userData of Object.values(data)) {
-      if (ensureSeasonalCollections(userData)) changed = true;
       if (ensureTodayCastHistorySeed(userData, fishingDay, {
         dateKeyResolver: date => getFishingDayKey(this.config, date)
       })) changed = true;
@@ -1721,6 +1737,8 @@ export class fishing extends plugin {
       applyPendingEasterEggSwitch(userData);
       pruneExpiredDeepSeaRescueFish(userData, targetDate);
       ensureMapState(userData).pendingEvent = null;
+      userData.mapState.abyss.nextCastBonusUntil = 0;
+      delete userData.mapState.abyss.tracked;
       userData.today = { count: 0, catches: 0, fish: [] };
       userData.todayExtraUsed = 0;
       userData.todayTicketsBought = 0;
@@ -1758,6 +1776,7 @@ export class fishing extends plugin {
   getOrCreateUser(data, userId) {
     if (!data[userId]) data[userId] = createDefaultUserData();
     normalizeUserData(data[userId]);
+    unlockSeasonFloats(data[userId], getFishingDayKey(this.config), this.fishTypes);
     return data[userId];
   }
 
@@ -2688,6 +2707,10 @@ export class fishing extends plugin {
   }
 
   async handleFishingEvent(e) {
+    if (activeFishingUsers.has(String(e.user_id)) && String(e.msg).trim() !== '#钓鱼事件') {
+      await this.reply('请等本轮收竿后再选择行动。');
+      return;
+    }
     const data = this.loadData();
     const { userId, text: userDisplay } = getUserDisplay(e);
     const userData = this.getOrCreateUser(data, userId);
@@ -2753,7 +2776,7 @@ export class fishing extends plugin {
     saveFishData(data);
     if (result.kind === 'story') {
       await this.reply(
-        `${userDisplay}\n${result.action.stage}\n\n${result.outcome.text}\n${result.effectText}` +
+        `${userDisplay}\n${result.action.stage}\n\n${result.outcome.text}\n${result.effectText}${result.aftermath}` +
         `${result.health ? `\n${this.formatHealthText(result.health)}` : ''}` +
         `${result.health?.current <= 0 ? '\n生命值已耗尽，今天不能继续在深海抛竿。' : ''}`
       );
@@ -2765,7 +2788,7 @@ export class fishing extends plugin {
         `${userDisplay}\n${result.pending.event.holdStage || '你收起鱼线，在甲板上短暂停留。'}\n` +
         `潮声稍稍缓和，恢复 ${result.recovery.amount} 点生命。` +
         `${easterEggEffect.deepSeaEventRestRecoveryBonus > 0 ? '\n[夜班灯鱼] 值班照护已生效。' : ''}` +
-        `\n${this.formatHealthText(result.health)}\n本次没有获得下一竿回声增益。`
+        `\n${this.formatHealthText(result.health)}${result.aftermath}`
       );
       return;
     }
@@ -2773,12 +2796,12 @@ export class fishing extends plugin {
     const damageText = result.eventDamage.triggered
       ? `\n[深海事件] ${result.eventDamage.scene} 生存线减少 ${result.damage.amount} 点。`
       : '\n[深海事件] 这次追踪没有引来额外冲击。';
-    const rodText = rodEventDamageReduction > 0 ? '\n[潮汐领航竿] 已减轻本次事件伤害。' : '';
+    const rodText = rodEventDamageReduction > 0 && result.eventDamage.triggered ? '\n[潮汐领航竿] 已减轻本次事件伤害。' : '';
     const depletedText = result.health.current <= 0 ? '\n生命值已经耗尽，今天不能继续在深海抛竿。' : '';
     await this.reply(
       `${userDisplay}\n${result.pending.event.followStage || '你循着回声向裂谷深处探去。'}\n` +
-      `${result.eventResult.label}，${result.eventResult.nextCastHint}` +
-      `${damageText}${rodText}\n${this.formatHealthText(result.health)}${depletedText}`
+      `${result.eventResult.label}，下一竿深海上鱼率基础加成 +8 个百分点。` +
+      `${damageText}${rodText}\n${this.formatHealthText(result.health)}${depletedText}${result.aftermath}`
     );
   }
 
@@ -2983,7 +3006,7 @@ export class fishing extends plugin {
     return Math.max(band.min, Math.min(band.max, Number(score.toFixed(2))));
   }
 
-  catchFish(userData = null, extraBias = {}, bodyModifiers = {}, mapContext = null, rodOverride = null) {
+  catchFish(userData = null, extraBias = {}, bodyModifiers = {}, mapContext = null, rodOverride = null, signal = null, focus = 0) {
     const context = mapContext || this.getUserMapContext(userData);
     const fishTypesForMap = context.fishTypes || this.fishTypes;
     const rarityWeightsForMap = context.rarityWeights || rarityWeights;
@@ -2992,7 +3015,8 @@ export class fishing extends plugin {
       mapId: context.id,
       fishTypes: fishTypesForMap
     });
-    const baitId = bodyModifiers?.id || '';
+    const dateKey = signal?.date || getFishingDayKey(this.config);
+    const poolOptions = { baitId: bodyModifiers?.id || '', dateKey };
     const targetEffect = rod?.targetFishEffect && rodTarget ? {
       ...rod.targetFishEffect,
       target: rodTarget
@@ -3001,7 +3025,7 @@ export class fishing extends plugin {
     const targetRarityBias = getGoldHumbleRarityBias(rod, rodTarget);
     const weights = this.applyRarityBias(rarityWeightsForMap, mergeRarityBias(extraBias, targetRarityBias));
     const ownedEggs = new Set(getOwnedEasterEggCollection(userData));
-    const availableMysteryFish = getCatchableFishPool(fishTypesForMap, EASTER_EGG_RARITY, { baitId }).filter(fish => !ownedEggs.has(fish.name));
+    const availableMysteryFish = getCatchableFishPool(fishTypesForMap, EASTER_EGG_RARITY, poolOptions).filter(fish => !ownedEggs.has(fish.name));
     if (availableMysteryFish.length === 0) {
       weights.legendary = (weights.legendary || 0) + (weights[EASTER_EGG_RARITY] || 0);
       rarities = rarities.filter(rarity => rarity !== EASTER_EGG_RARITY);
@@ -3016,7 +3040,7 @@ export class fishing extends plugin {
     let tideObserverSurvey = null;
     const rarityTarget = isGoldHumbleRarityTarget(targetEffect?.target);
     if (targetEffect && rarity === targetEffect.target.rarity && !rarityTarget) {
-      const pool = rarity === EASTER_EGG_RARITY ? availableMysteryFish : getCatchableFishPool(fishTypesForMap, rarity, { baitId });
+      const pool = rarity === EASTER_EGG_RARITY ? availableMysteryFish : getCatchableFishPool(fishTypesForMap, rarity, poolOptions);
       targetPoolSize = pool.length;
       const profile = getGoldHumbleTargetProfile(targetEffect, rarity, targetEffect.target, pool.length);
       candidateNames = resolveGoldHumbleCandidateNames(targetEffect, pool, targetEffect.target);
@@ -3036,17 +3060,20 @@ export class fishing extends plugin {
         ? availableMysteryFish.filter(item => item.name !== targetEffect.target.name)
         : availableMysteryFish;
       const realPool = fallbackPool.length ? fallbackPool : availableMysteryFish;
-      tideObserverSurvey = selectTideObserverSurvey(rod, userData, realPool);
+      tideObserverSurvey = selectTideObserverSurvey(rod, userData, realPool, { dateKey });
       const template = tideObserverSurvey?.template || realPool[Math.floor(Math.random() * realPool.length)];
       fish = createFishFromTemplate(template, rarity);
     } else if (!fish) {
-      const pool = getCatchableFishPool(fishTypesForMap, rarity, { baitId });
+      const pool = getCatchableFishPool(fishTypesForMap, rarity, poolOptions);
       const fallbackPool = targetEffect?.target?.rarity === rarity && !rarityTarget
         ? pool.filter(item => item.name !== targetEffect.target.name)
         : pool;
       const realPool = fallbackPool.length ? fallbackPool : pool;
-      tideObserverSurvey = selectTideObserverSurvey(rod, userData, realPool);
-      const template = tideObserverSurvey?.template || realPool[Math.floor(Math.random() * realPool.length)];
+      tideObserverSurvey = selectTideObserverSurvey(rod, userData, realPool, { dateKey });
+      const template = tideObserverSurvey?.template ||
+        selectMissingSeasonFish(userData, realPool, dateKey, rarity, getExternalFishingModifierMultiplier(rod)) ||
+        selectSignalFish(realPool, signal, scaleExternalFishingValue(rod, focus)) ||
+        realPool[Math.floor(Math.random() * realPool.length)];
       fish = template ? createFishFromTemplate(template, rarity) : generateFish(rarity);
     }
     fish = applyFishBodyBuffs(fish, bodyModifiers, context);
@@ -3063,7 +3090,7 @@ export class fishing extends plugin {
     }
     if (targetEffect && rarityTarget && fish?.rarity === targetEffect.target.rarity) {
       targetHit = true;
-      targetPoolSize = getCatchableFishPool(fishTypesForMap, rarity, { baitId }).length;
+      targetPoolSize = getCatchableFishPool(fishTypesForMap, rarity, poolOptions).length;
     }
     if (targetEffect) {
       fish.specialRodEffect = {
@@ -3091,7 +3118,7 @@ export class fishing extends plugin {
     }
     baitData[userId].remainingCasts -= 1;
     const remaining = baitData[userId].remainingCasts;
-    saveBaitData(baitData);
+    if (options.persist !== false) saveBaitData(baitData);
     return {
       bonus: baitData[userId].bonusRate || 0,
       message: `\n[打窝效果] 剩余${remaining}竿`,
@@ -3405,6 +3432,7 @@ export class fishing extends plugin {
   }
 
   async switchFishingMap(e, keyword = '') {
+    if (activeFishingUsers.has(String(e.user_id))) return this.reply(FISHING_BUSY_MESSAGE);
     const data = this.loadData();
     const { userId, text: userDisplay } = getUserDisplay(e);
     const userData = this.getOrCreateUser(data, userId);
@@ -3866,12 +3894,12 @@ export class fishing extends plugin {
     ensureFishId(fishWithTimestamp);
     userData.today.fish.push(fishWithTimestamp);
     userData.today.catches = Number(userData.today.catches || 0) + 1;
-    addFishHistory(userData, fishWithTimestamp);
     if (fishWithTimestamp.mapId) recordMapCatch(userData, fishWithTimestamp, fishWithTimestamp.mapId);
     const seasonalResult = recordSeasonalFishCatch(userData, fishWithTimestamp, {
       dateKey: options.dateKey || getFishingDayKey(this.config),
       fishTypesMap: this.fishTypes
     });
+    addFishHistory(userData, fishWithTimestamp);
     let tankResult = addFishToTank(userData, fishWithTimestamp, { autoSellReplacedFish: true });
     let tankUpdateMsg = tankResult.message;
 
@@ -3955,6 +3983,10 @@ export class fishing extends plugin {
       healthCurrent: 0,
       healthMax: 0,
       signalHits: 0,
+      stamps: 0,
+      runCasts: 0,
+      runStarted: false,
+      floatUnlocks: [],
       duanwuEvents: 0,
       duanwuCoins: 0,
       specialEffects: [],
@@ -4123,7 +4155,7 @@ export class fishing extends plugin {
         { badge: '季', title: season.name, desc: season.description, meta: `${season.startDate} 至 ${season.endDateExclusive}`, tone: 'active', fullWidth: true },
         { badge: '进度', title: `${progress.ownedCount}/${progress.totalCount} 种`, desc: '个人赛季图鉴完成度', meta: `${progress.progress.toFixed(1)}%`, tone: progress.ownedCount === progress.totalCount ? 'positive' : 'note' },
         ...(progress.completionReward ? [{ badge: '约', title: '赛季潮约', desc: '首次集齐本赛季限定鱼可领 1 次免费祈愿', meta: progress.rewardClaimed ? '已领取' : progress.ownedCount === progress.totalCount ? '已达成' : '集齐后领取', tone: progress.rewardClaimed ? 'positive' : 'sky' }] : []),
-        { badge: '提示', title: '限定鱼', desc: '只在当前赛季鱼池中出现', meta: '不计入永久图鉴', tone: 'sky' }
+        { badge: '漂', title: SEASON_FLOATS[season.id].name, desc: '集齐永久解锁专属抛竿演出，使用 #浮漂 查看', meta: userData.seasonFloats?.includes(season.id) ? '已入藏' : '待集齐', tone: 'sky' }
       ]
     }], ['sea']);
     const sections = buildCardGridSections(summaryGroups, { badgePrefix: '季' });
@@ -4132,6 +4164,7 @@ export class fishing extends plugin {
       `${season.name}：${season.startDate} 至 ${season.endDateExclusive}`,
       season.description,
       `收集进度：${progress.ownedCount}/${progress.totalCount}（${progress.progress.toFixed(1)}%）`,
+      `永久浮漂「${SEASON_FLOATS[season.id].name}」${userData.seasonFloats?.includes(season.id) ? '已入藏' : '集齐后解锁'}，发送 #浮漂 查看`,
       ...(progress.completionReward ? [`赛季潮约：${progress.rewardClaimed ? '已领取免费祈愿' : progress.ownedCount === progress.totalCount ? '已达成，免费祈愿已发放' : '集齐本赛季限定鱼可领1次免费祈愿'}`] : []),
       ''
     ];
@@ -4145,7 +4178,7 @@ export class fishing extends plugin {
         const style = owned
           ? `--chip-bg:${theme.chipBg};--chip-border:${theme.chipBorder};--chip-color:${theme.ownedTextColor || theme.textColor};--chip-shadow:${theme.accentSoft};`
           : '';
-        return `<span class="collection-chip${owned ? ' owned' : ''}" style="${style}">${escapePanelHtml(owned ? fish.name : '未收集')}</span>`;
+        return `<span class="collection-chip${owned ? ' owned' : ''}" style="${style}">${escapePanelHtml(owned ? fish.name : '未集·' + fish.name)}</span>`;
       }).join('');
       sections.push({
         type: 'collection',
@@ -4190,20 +4223,23 @@ export class fishing extends plugin {
     }
 
     const sections = [];
-    const fallbackLines = ['历史赛季鱼'];
+    const rerunTip = `持有 ${userData.tideStamps || 0} 潮印，使用 #赛季复刻 补齐缺鱼，集齐可得永久浮漂。`;
+    const fallbackLines = ['历史赛季鱼', rerunTip];
     for (const season of seasons) {
       const progress = getSeasonProgress(userData, this.fishTypes, season.id, dateKey);
       if (!progress || progress.totalCount <= 0) continue;
       const periodLabel = season.historyLabel || `${season.startDate} 至 ${season.endDateExclusive}`;
+      const floatText = `永久浮漂「${SEASON_FLOATS[season.id].name}」${userData.seasonFloats?.includes(season.id) ? '已入藏' : '待集齐'}`;
       const seasonGroups = applyGroupThemes([{
         group: season.name,
         list: [
           { badge: '史', title: season.name, desc: season.description, meta: periodLabel, tone: 'note', fullWidth: true },
-          { badge: '进度', title: `${progress.ownedCount}/${progress.totalCount} 种`, desc: '个人历史赛季收集进度', meta: `${progress.progress.toFixed(1)}%`, tone: progress.ownedCount === progress.totalCount ? 'positive' : 'sky' }
+          { badge: '进度', title: `${progress.ownedCount}/${progress.totalCount} 种`, desc: floatText, meta: `${progress.progress.toFixed(1)}%`, tone: progress.ownedCount === progress.totalCount ? 'positive' : 'sky' }
         ]
       }], ['history']);
       sections.push(...buildCardGridSections(seasonGroups, { badgePrefix: '史' }));
       fallbackLines.push('', `${season.name}：${periodLabel}，${progress.ownedCount}/${progress.totalCount}（${progress.progress.toFixed(1)}%）`);
+      fallbackLines.push(floatText);
 
       const byRarity = new Map();
       for (const fish of progress.fishList) {
@@ -4250,7 +4286,7 @@ export class fishing extends plugin {
         title: '历史赛季鱼',
         subtitle: `已归档 ${seasons.length} 个赛季 | 不展示未来赛季`,
         sections,
-        footer: '历史赛季只供查看和纪念，限定鱼不会重新进入当前鱼池。'
+        footer: rerunTip
       },
       fallback: fallbackLines.join('\n')
     };
@@ -4402,7 +4438,10 @@ export class fishing extends plugin {
       summary.ticketCasts > 0 ? `本次消耗钓鱼券：${summary.ticketCasts}张` : null,
       isDailyTicketUseLimitReached(this.config, userData) ? getDailyTicketUseLimitStatusText(this.config, userData) : null,
       summary.rescued > 0 ? `失败保护补救：${summary.rescued}次` : null,
-      summary.signalHits > 0 ? `命中限时鱼讯：${summary.signalHits}条` : null,
+      summary.signalHits > 0 ? `鱼讯命中 ${summary.signalHits} 条，潮印 +${summary.stamps}（共 ${userData.tideStamps}）` : null,
+      summary.runStarted || summary.runCasts ? `鱼群涌动生效 ${summary.runCasts} 竿，剩 ${getSignalProgress(userData, getCurrentMapId(userData)).remaining} 竿` : null,
+      summary.castEffect ? `${summary.castEffect}生效 ${summary.effectCasts} 竿` : null,
+      ...summary.floatUnlocks.map(name => `解锁永久浮漂「${name}」，发送 #浮漂 查看`),
       summary.duanwuEvents > 0 ? `端午奇遇：${summary.duanwuEvents}次，+${summary.duanwuCoins}鱼蛋` : null,
       summary.fishballReward > 0 ? '深海鱼蛋：额外回响已到账' : null,
       summary.mapName === '深海裂谷' && summary.healthMax > 0 ? this.formatHealthText({ current: summary.healthCurrent, max: summary.healthMax }, '深海生命') : null,
@@ -4495,11 +4534,11 @@ export class fishing extends plugin {
         }))
       }] : []),
       ...(specialEffectLines.length ? [{
-        group: '特殊鱼竿',
+        group: '航程记录',
         list: specialEffectLines.map((line, index) => ({
           badge: `竿${index + 1}`,
           title: line.split('：')[0] || line,
-          desc: line.split('：').slice(1).join('：') || '本次触发特殊鱼竿效果',
+          desc: line.split('：').slice(1).join('：') || '本次航程触发',
           tone: 'gold'
         }))
       }] : []),
@@ -4534,7 +4573,7 @@ export class fishing extends plugin {
       ...(notableLines.length ? ['', '高稀有鱼获', ...notableLines] : []),
       ...(failLines.length ? ['', '空军统计', ...failLines] : []),
       ...(baitLines.length ? ['', '鱼饵消耗', ...baitLines] : []),
-      ...(specialEffectLines.length ? ['', '特殊鱼竿', ...specialEffectLines] : []),
+      ...(specialEffectLines.length ? ['', '航程记录', ...specialEffectLines] : []),
       ...(summary.achievements.size ? ['', '成就变化', ...[...summary.achievements].slice(0, 8)] : [])
     ].join('\n');
 
@@ -4600,8 +4639,13 @@ export class fishing extends plugin {
         summary.casts += 1;
         if (usage.usedTicket) summary.ticketCasts += 1;
 
-        const currentCount = userData.today.count;
         const castMapContext = this.getUserMapContext(userData);
+        const cast = beginFishingCast(userData, castMapContext.id);
+        if (cast.running) summary.runCasts += 1;
+        if (cast.effect) {
+          summary.castEffect = cast.effect.name;
+          summary.effectCasts = (summary.effectCasts || 0) + 1;
+        }
         rod = getDeepSeaRodAttributes(getEquippedRod(userData), castMapContext);
         const bait = getEquippedBait(userData);
         const shopBait = this.consumeShopBait(userData, bait, rod);
@@ -4627,18 +4671,20 @@ export class fishing extends plugin {
           rod.rarityBias,
           shopBait.rarityBias,
           scaleExternalRarityBias(rod, castMapContext.influence.rarityBias),
+          scaleExternalRarityBias(rod, cast.effect?.rarityBias),
           scaleExternalRarityBias(rod, easterEggEffect.rarityBias),
           scaleExternalRarityBias(rod, releaseEchoEffect.rarityBias),
           scaleExternalRarityBias(rod, harborEffect.rarityBias)
         );
-        const bodyModifiers = mergeFishBodyModifiers(rod, shopBait.bodyModifiers);
+        const bodyModifiers = mergeFishBodyModifiers(rod, shopBait.bodyModifiers, scaleExternalFishBodyModifiers(rod, cast.effect));
+        bodyModifiers.id = shopBait.bodyModifiers.id;
         const rodTarget = resolveRodTarget(userData, rod, {
           mapId: castMapContext.id,
           fishTypes: castMapContext.fishTypes
         });
         const targetCatchRateBonus = getGoldHumbleCatchRateBonus(rod, rodTarget);
         const rodCatchRateBonus = Number(rod.catchRateBonus || 0) + targetCatchRateBonus;
-        const externalCatchBonus = scaleExternalFishingValue(rod, manualBait.bonus) + shopBait.bonus + scaleExternalFishingValue(rod, castMapContext.influence.catchRateBonus + mapEventBonus) + scaleExternalFishingValue(rod, harborEffect.catchRateBonus);
+        const externalCatchBonus = scaleExternalFishingValue(rod, manualBait.bonus) + shopBait.bonus + scaleExternalFishingValue(rod, castMapContext.influence.catchRateBonus + mapEventBonus + cast.catchRateBonus) + scaleExternalFishingValue(rod, harborEffect.catchRateBonus);
         const catchRate = Math.max(0.05, getCatchRate(userData, externalCatchBonus + hiddenPityBonus, rodCatchRateBonus, { externalEffectMultiplier }) - FAST_FISHING_CATCH_RATE_PENALTY);
         const failRescueChance = Math.max(0, Math.min(0.45, Number(rod.failProtection || 0) + scaleExternalFishingValue(rod, easterEggEffect.failProtection)));
         const missedCatch = Math.random() >= catchRate;
@@ -4698,7 +4744,7 @@ export class fishing extends plugin {
           continue;
         }
 
-        const fish = this.catchFish(userData, mergedBias, bodyModifiers, castMapContext, rod);
+        const fish = this.catchFish(userData, mergedBias, bodyModifiers, castMapContext, rod, signal, cast.focus);
         const deepPreview = this.getDeepSeaCatchSettlementPreview(userData, fish, castMapContext, rod, e.group_id, harborEffect);
         if (deepPreview.insufficientHealth && !deepPreview.lastBreathCatchAvailable) {
           const deepEscapeSettlement = this.applyDeepSeaCatchSettlement(
@@ -4743,6 +4789,7 @@ export class fishing extends plugin {
         if (tankResult?.added) summary.tankAdded += 1;
         if (tankResult?.replaced) summary.tankReplaced += 1;
         if (tankResult?.soldCoins > 0) summary.autoSellCoins += tankResult.soldCoins;
+        if (seasonalResult?.newFloat) summary.floatUnlocks.push(seasonalResult.newFloat.name);
         if (seasonalResult?.newlyCollected) {
           summary.specialEffects.push(`[赛季鱼] 首次收集 ${fishWithTimestamp.name}`);
         }
@@ -4757,12 +4804,10 @@ export class fishing extends plugin {
           summary.specialEffects.push(specialRodEffect.message);
         }
         const suppressExtraCoinBonuses = specialRodEffect.suppressExtraCoinBonuses;
-        const signalHit = signal.targets.some(item => item.name === fishWithTimestamp.name);
+        const signalHit = settleSignalCatch(userData, signal, fishWithTimestamp, rod, harborEffect, releaseEchoEffect, suppressExtraCoinBonuses);
         if (signalHit) {
-          const equippedRod = rod;
-          const signalCoins = signal.bonusCoins + getSignalRodBonusCoins(equippedRod, fishWithTimestamp) + scaleExternalCoinReward(equippedRod, harborEffect.signalBonusCoins) + scaleExternalCoinReward(equippedRod, releaseEchoEffect.signalBonusCoins);
-          if (!suppressExtraCoinBonuses) userData.coins += signalCoins;
-          userData.stats.signalFishCaught += 1;
+          summary.stamps += signalHit.stamps;
+          summary.runStarted ||= signalHit.started;
           summary.signalHits += 1;
         }
         const rodCoinBonus = Number(rod?.catchCoinBonus || 0);
@@ -4828,13 +4873,15 @@ export class fishing extends plugin {
       const delivery = claimDailyBaitDelivery(userData, todayKey);
       userData.total += 1;
       registerCastUsage(this.config, userData, equippedRod, usageOptions);
-      const currentCount = userData.today.count;
+      const cast = beginFishingCast(userData, initialMapContext.id);
       const bait = getEquippedBait(userData);
       const shopBait = this.consumeShopBait(userData, bait, rod);
       saveFishData(data);
 
       const easterEggEffect = getEasterEggEffects(userData);
-      const preCastText = [duanwuGift?.text, delivery?.text].filter(Boolean).map(text => `${text}\n`).join('');
+      const float = getEquippedFloat(userData);
+      const preCastText = [duanwuGift?.text, delivery?.text, float && `[${float.name}] ${float.scene}`, cast.message]
+        .filter(Boolean).map(text => `${text}\n`).join('');
       const mapIntroText = initialMapContext.isAlternate ? `\n${initialMapContext.castIntro}` : '';
       await this.reply(`${userDisplay}\n${preCastText}已抛竿，当前航线：${initialMapContext.name}\n当前鱼竿：${rod.name}\n当前鱼饵：${getBaitDisplayName(bait)}${mapIntroText}\n${this.formatHealthText(initialHealth)}\n请稍等片刻...`);
 
@@ -4864,18 +4911,20 @@ export class fishing extends plugin {
         settleRod.rarityBias,
         shopBait.rarityBias,
         scaleExternalRarityBias(settleRod, settleMapContext.influence.rarityBias),
+        scaleExternalRarityBias(settleRod, cast.effect?.rarityBias),
         scaleExternalRarityBias(settleRod, easterEggEffect.rarityBias),
         scaleExternalRarityBias(settleRod, releaseEchoEffect.rarityBias),
         scaleExternalRarityBias(settleRod, harborEffect.rarityBias)
       );
-      const bodyModifiers = mergeFishBodyModifiers(settleRod, shopBait.bodyModifiers);
+      const bodyModifiers = mergeFishBodyModifiers(settleRod, shopBait.bodyModifiers, scaleExternalFishBodyModifiers(settleRod, cast.effect));
+      bodyModifiers.id = shopBait.bodyModifiers.id;
 
       const settleRodTarget = resolveRodTarget(settleUser, settleRod, {
         mapId: settleMapContext.id,
         fishTypes: settleMapContext.fishTypes
       });
       const settleRodCatchRateBonus = Number(settleRod.catchRateBonus || 0) + getGoldHumbleCatchRateBonus(settleRod, settleRodTarget);
-      const externalCatchBonus = scaleExternalFishingValue(settleRod, manualBait.bonus) + shopBait.bonus + scaleExternalFishingValue(settleRod, settleMapContext.influence.catchRateBonus + mapEventBonus) + scaleExternalFishingValue(settleRod, harborEffect.catchRateBonus);
+      const externalCatchBonus = scaleExternalFishingValue(settleRod, manualBait.bonus) + shopBait.bonus + scaleExternalFishingValue(settleRod, settleMapContext.influence.catchRateBonus + mapEventBonus + cast.catchRateBonus) + scaleExternalFishingValue(settleRod, harborEffect.catchRateBonus);
       const catchRate = getCatchRate(settleUser, externalCatchBonus + hiddenPityBonus, settleRodCatchRateBonus, { externalEffectMultiplier });
       const externalReductionText = externalEffectMultiplier < 1 ? '\n[金谦限制] 鱼饵、彩蛋、渔港等外部钓鱼加成仅生效一半。' : '';
       const easterEggMsg = easterEggEffect.descriptions.length ? `\n[彩蛋加成] ${easterEggEffect.descriptions.join('；')}${externalReductionText}` : externalReductionText;
@@ -4925,7 +4974,7 @@ export class fishing extends plugin {
       }
 
       const signal = this.getDailySignalForUser(settleUser);
-      const fish = this.catchFish(settleUser, mergedBias, bodyModifiers, settleMapContext, settleRod);
+      const fish = this.catchFish(settleUser, mergedBias, bodyModifiers, settleMapContext, settleRod, signal, cast.focus);
       const deepPreview = this.getDeepSeaCatchSettlementPreview(settleUser, fish, settleMapContext, settleRod, e.group_id, harborEffect);
       if (deepPreview.insufficientHealth && !deepPreview.lastBreathCatchAvailable) {
         const deepEscapeSettlement = this.applyDeepSeaCatchSettlement(
@@ -4964,6 +5013,9 @@ export class fishing extends plugin {
         ? '但你猛的一提，看似空钩的一口被稳住了，鱼钩重新咬牢，成功上鱼。\n'
         : '';
       let signalMsg = '';
+      if (seasonalResult?.newFloat) {
+        signalMsg += `\n[赛季圆满] 永久浮漂「${seasonalResult.newFloat.name}」已入藏，发送 #浮漂 查看。`;
+      }
       if (seasonalResult?.newlyCollected) {
         signalMsg += `\n[赛季鱼] 首次收集 ${fishWithTimestamp.name}，已计入赛季图鉴。`;
       }
@@ -4973,14 +5025,12 @@ export class fishing extends plugin {
       if (fish.tideObserverEffect) {
         signalMsg += `\n[潮汐观测] 已锁定未收集的 ${fishWithTimestamp.name}，并完成一次高质量记录。`;
       }
-      const signalHit = signal.targets.some(item => item.name === fishWithTimestamp.name);
+      const signalHit = settleSignalCatch(settleUser, signal, fishWithTimestamp, settleRod, harborEffect, releaseEchoEffect, suppressExtraCoinBonuses);
       if (signalHit) {
-        const signalCoins = signal.bonusCoins + getSignalRodBonusCoins(settleRod, fishWithTimestamp) + scaleExternalCoinReward(settleRod, harborEffect.signalBonusCoins) + scaleExternalCoinReward(settleRod, releaseEchoEffect.signalBonusCoins);
-        if (!suppressExtraCoinBonuses) settleUser.coins += signalCoins;
-        settleUser.stats.signalFishCaught += 1;
-        signalMsg += suppressExtraCoinBonuses
-          ? '\n[限时鱼讯] 命中今日目标鱼，但本次金谦限制压制了额外鱼蛋。'
-          : `\n[限时鱼讯] 命中今日目标鱼，额外获得 ${signalCoins} 鱼蛋。`;
+        signalMsg += `\n[鱼讯] ${suppressExtraCoinBonuses ? '金谦限制，鱼蛋不叠加' : `鱼蛋 +${signalHit.bonusCoins}`}，潮印 +${signalHit.stamps}（共 ${settleUser.tideStamps}，可用于 #赛季复刻）。`;
+        if (signalHit.stamps === 2 && signalHit.progress.names.length === 1) signalMsg += '\n[追汛] 水下拖出一道银线，今天在这里更容易遇到鱼汛目标。再找到一种就能引来涌动！';
+        if (signalHit.started) signalMsg += `\n[鱼群涌动] 两群鱼汇到船边！本水域接下来 ${SIGNAL_RUN_CASTS} 竿更容易上鱼、命中鱼讯。`;
+        else if (signalHit.progress.names.length === 1) signalMsg += '\n再命中另一种鱼讯目标即可引来鱼群。';
       }
       const rodCoinBonus = Number(settleRod?.catchCoinBonus || 0);
       if (!suppressExtraCoinBonuses && rodCoinBonus > 0) {
@@ -5346,12 +5396,15 @@ export class fishing extends plugin {
     giftedFish.giftedAt = getNowTimestamp();
     removeOwnedFish(userData, giftedFish, { today: true, tank: false });
     targetData.fishTank.push(giftedFish);
+    const seasonal = recordSeasonalFishCatch(targetData, giftedFish, { dateKey: getFishingDayKey(this.config), fishTypesMap: this.fishTypes });
     addFishHistory(targetData, giftedFish);
     saveFishData(data);
     const targetDisplay = getDisplayNameForUser(e, targetUserId);
     await this.reply(
       `${userDisplay}\n已将 ${giftedFish.name}（${giftedFish.rarity}）赠送给 ${targetDisplay}。` +
-      `\n鱼缸序号 ${resolved.displayIndex + 1} 已转出；对方会在鱼缸里收到这条鱼。`
+      `\n鱼缸序号 ${resolved.displayIndex + 1} 已转出，对方会在鱼缸里收到这条鱼。` +
+      (seasonal.newFloat ? `\n对方集齐赛季图鉴，永久解锁「${seasonal.newFloat.name}」。` : '') +
+      (seasonal.rewardGranted ? '\n对方已获赛季免费祈愿。' : '')
     );
   }
 
@@ -5457,11 +5510,86 @@ export class fishing extends plugin {
     await replyWithPanel(this, result.panel, result.fallback);
   }
 
+  redeemSeasonFish(user, name, dateKey) {
+    const choice = getRerunChoices(user, dateKey, this.fishTypes).find(item => item.fish.name === name);
+    if (!choice) return '只能兑换自己还没集齐的往季鱼种。发送 #赛季复刻 查看可选鱼名。';
+    const { fish, cost, season } = choice;
+    if (user.tideStamps < cost) return `需要 ${cost} 潮印，目前有 ${user.tideStamps}。钓中 #鱼汛 目标即可获得。`;
+    const egg = fish.rarity === EASTER_EGG_RARITY;
+    if (!egg && user.fishTank.length >= user.tankCapacity) return '请先腾出一个鱼缸空位，本次未扣潮印。';
+
+    const item = { ...createFishFromTemplate(fish, fish.rarity), mapId: 'pond', timestamp: getNowTimestamp() };
+    ensureFishId(item);
+    if (egg) {
+      if (!unlockEasterEgg(user, name).added) return '无法重复收藏这条彩蛋鱼，本次未扣潮印。';
+      user.hasEasterEgg = user.everCaughtEasterEgg = true;
+    } else {
+      addFishToTank(user, item);
+    }
+    user.tideStamps -= cost;
+    const result = recordSeasonalFishCatch(user, item, { dateKey, fishTypesMap: this.fishTypes });
+    // allTimeFish drives weekly and monthly catch rankings. A redemption isn't a cast.
+    return [
+      `「${season.name}」${name} 已加入${egg ? '彩蛋收藏' : '鱼缸'}，进度 ${result.progress.ownedCount}/${result.progress.totalCount}。`,
+      `潮印 -${cost}，剩余 ${user.tideStamps}。`,
+      result.newFloat ? `集齐图鉴，永久解锁「${result.newFloat.name}」！发送 #浮漂 查看。` : ''
+    ].filter(Boolean).join('\n');
+  }
+
+  async handleSeasonRerun(e) {
+    const id = String(e.user_id);
+    if (activeFishingUsers.has(id)) return this.reply(FISHING_BUSY_MESSAGE);
+    const data = this.loadData();
+    const user = this.getOrCreateUser(data, id);
+    const date = getFishingDayKey(this.config);
+    const name = e.msg.replace(/^#赛季复刻/, '').trim();
+    if (name) {
+      const message = this.redeemSeasonFish(user, name, date);
+      saveFishData(data);
+      return this.reply(message);
+    }
+    const groups = new Map();
+    for (const { season, fish, cost } of getRerunChoices(user, date, this.fishTypes)) {
+      if (!groups.has(season.name)) groups.set(season.name, []);
+      groups.get(season.name).push(`${fish.name}(${cost})`);
+    }
+    return this.reply([
+      `赛季复刻 · 持有 ${user.tideStamps} 潮印`,
+      '钓中 #鱼汛 目标积攒潮印，括号内为价格。',
+      ...Array.from(groups, ([season, names]) => `${season}｜${names.join('、')}`),
+      groups.size ? '发送 #赛季复刻 鱼名 直接兑换。除彩蛋鱼外需一个鱼缸空位。' : '往季图鉴已无缺鱼。',
+      '集齐可得永久浮漂，往季不补发免费祈愿。'
+    ].join('\n'));
+  }
+
+  async handleSeasonFloat(e) {
+    const id = String(e.user_id);
+    if (activeFishingUsers.has(id)) return this.reply(FISHING_BUSY_MESSAGE);
+    const data = this.loadData();
+    const user = this.getOrCreateUser(data, id);
+    const key = e.msg.replace(/^#(?:赛季浮漂|浮漂|换漂)/, '').trim();
+    const owned = user.seasonFloats;
+    if (key === '卸下') {
+      delete user.equippedFloat;
+    } else if (key) {
+      const target = owned.find((season, i) => key === String(i + 1) || key === SEASON_FLOATS[season].name);
+      if (!target) return this.reply('没有找到已拥有的浮漂，请发送 #浮漂 查看编号。');
+      user.equippedFloat = target;
+    }
+    saveFishData(data);
+    const equipped = getEquippedFloat(user);
+    if (key) return this.reply(equipped ? `已装备「${equipped.name}」。\n${equipped.scene}` : '已卸下浮漂。');
+    return this.reply([
+      '浮漂收藏 · 每季图鉴集齐后永久持有',
+      ...owned.map((season, i) => `${i + 1}. ${SEASON_FLOATS[season].name} · ${SEASON_CATALOG[season].name}${user.equippedFloat === season ? '（使用中）' : ''}`),
+      owned.length ? '发送 #换漂 编号或名称 查看专属手动抛竿演出，#换漂 卸下 可恢复默认。' : '用 #赛季鱼 查看进度，#赛季复刻 也可补齐往季。'
+    ].join('\n'));
+  }
+
   async showSeasonalFish(e) {
     const data = this.loadData();
     const userId = String(e.user_id);
     const userData = this.getOrCreateUser(data, userId);
-    ensureSeasonalCollections(userData);
     const todayKey = getFishingDayKey(this.config);
     const result = this.buildSeasonalFishPanel(userData, todayKey);
     saveFishData(data);
@@ -5472,7 +5600,6 @@ export class fishing extends plugin {
     const data = this.loadData();
     const userId = String(e.user_id);
     const userData = this.getOrCreateUser(data, userId);
-    ensureSeasonalCollections(userData);
     const result = this.buildHistoricalSeasonalFishPanel(userData, getFishingDayKey(this.config));
     saveFishData(data);
     await replyWithPanel(this, result.panel, result.fallback);
@@ -7544,13 +7671,19 @@ async checkEasterEggCollection(e) {
     const userData = this.getOrCreateUser(data, String(e.user_id));
     const mapContext = this.getUserMapContext(userData);
     const signal = this.getDailySignalForUser(userData);
+    const { names, remaining } = getSignalProgress(userData, mapContext.id);
+    const effect = getCastEffect(userData);
     const lines = [
-      `当前航线：${mapContext.name}`,
-      `刷新日期：${signal.date}`,
-      `今日高活跃鱼：${signal.targets.map(item => `${item.name}(${item.rarity})`).join('、')}`,
-      `命中奖励：每条额外 +${signal.bonusCoins} 鱼蛋`
+      `${mapContext.name} · ${signal.date} 鱼汛（已钓 ${names.length}/${signal.targets.length} 种）`,
+      ...signal.targets.map(item => `${names.includes(item.name) ? '✓' : '○'} ${item.name} · ${rarityLabel(item.rarity)}`),
+      `每条基础奖励 +${signal.bonusCoins} 鱼蛋，每种当日首次 +2 潮印，重复 +1。`,
+      remaining ? `鱼群涌动剩 ${remaining} 竿` : names.length >= 2 ? '本水域今日涌动已结束' : `再钓中 ${2 - names.length} 种新目标，接下来 ${SIGNAL_RUN_CASTS} 竿鱼群涌动`,
+      names.length === 1 ? '追汛中，同档更容易遇到目标。' : '',
+      `涌动时基础上鱼率 +${SIGNAL_RUN_RATE * 100} 个百分点，同档更容易遇到鱼汛目标。`,
+      effect ? `「${effect.name}」${effect.detail}，剩 ${effect.remaining} 竿。` : '',
+      `持有 ${userData.tideStamps} 潮印，跨日保留。发送 #赛季复刻 补齐往季缺鱼。`
     ];
-    await this.reply(lines.join('\n'));
+    await this.reply(lines.filter(Boolean).join('\n'));
   }
 
 async showAchievements(e) {

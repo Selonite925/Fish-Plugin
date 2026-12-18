@@ -38,9 +38,10 @@ for (const event of FISHING_STORY_EVENTS) {
     );
     assert.equal(new Set(choice.outcomes.map(result => result.text)).size, choice.outcomes.length);
     for (const result of choice.outcomes) {
-      if (result.effect.type === 'coins') assert.ok(Math.abs(result.effect.amount) <= 68);
+      if (result.effect.type === 'coins') assert.ok(Math.abs(result.effect.amount) <= 119);
+      if (result.effect.type === 'ticket') assert.equal(result.effect.amount, 1);
       if (result.effect.type === 'bait') assert.ok(BAIT_CATALOG[result.effect.id]);
-      if (result.effect.type === 'health') assert.ok(Math.abs(result.effect.amount) <= 12);
+      if (result.effect.type === 'health') assert.ok(Math.abs(result.effect.amount) <= 18);
     }
     assert.equal(rollFishingStoryOutcome(event, choice.id, () => 0).outcome, choice.outcomes[0]);
     assert.equal(rollFishingStoryOutcome(event, choice.id, () => 0.8).outcome, choice.outcomes[1]);
@@ -148,8 +149,8 @@ const commonOutcome = resolveMapEventInteraction(storyUser, 'read', {
 assert.equal(commonOutcome.ok, true);
 assert.equal(commonOutcome.kind, 'story');
 assert.equal(commonOutcome.event.id, 'sealed_bottle');
-assert.equal(commonOutcome.outcome.effect.amount, 42);
-assert.equal(storyUser.coins, 42);
+assert.equal(commonOutcome.outcome.effect.amount, 74);
+assert.equal(storyUser.coins, 74);
 assert.equal(storyUser.mapState.events.pond, 1);
 assert.equal(storyUser.mapState.pendingEvent, null);
 
@@ -181,8 +182,8 @@ const deepDamage = resolveMapEventInteraction(deepSeaUser, 'follow', {
   maxHealth: 200,
   random: () => 0.99,
 });
-assert.equal(deepDamage.effectText, '生命值减少 9 点。');
-assert.equal(deepSeaUser.health, 41);
+assert.equal(deepDamage.effectText, '生命值减少 14 点。');
+assert.equal(deepSeaUser.health, 36);
 
 const pondHealthFallbackUser = createDefaultUserData();
 pondHealthFallbackUser.coins = 100;
@@ -199,9 +200,9 @@ const pondFallback = resolveMapEventInteraction(pondHealthFallbackUser, 'follow'
   dayKey: '2026-09-30',
   random: () => 0.99,
 });
-assert.equal(pondFallback.effectText, '这片水域没有深海生命线，替代损失为 22 鱼蛋。');
+assert.equal(pondFallback.effectText, '这片水域没有深海生命线，替代损失为 34 鱼蛋。');
 assert.equal(pondHealthFallbackUser.health, 200);
-assert.equal(pondHealthFallbackUser.coins, 78);
+assert.equal(pondHealthFallbackUser.coins, 66);
 
 const expiredUser = createDefaultUserData();
 expiredUser.mapState.pendingEvent = {

@@ -82,8 +82,8 @@ const followedIntoDamage = resolveMapEventInteraction(hurtTracker, 'follow', {
   damageMultiplier: 0.6,
   random: () => 0
 });
-assert.equal(followedIntoDamage.damage.amount, 3);
-assert.equal(hurtTracker.health, 197);
+assert.equal(followedIntoDamage.damage.amount, 4);
+assert.equal(hurtTracker.health, 196);
 
 const resting = createDefaultUserData();
 resting.health = 100;
@@ -94,8 +94,8 @@ const rested = resolveMapEventInteraction(resting, 'rest', {
   dayKey: '2026-09-30',
   maxHealth: 200
 });
-assert.equal(rested.recovery.amount, 4);
-assert.equal(resting.health, 104);
+assert.equal(rested.recovery.amount, 6);
+assert.equal(resting.health, 106);
 assert.equal(resting.mapState.abyss.echo, 0);
 
 const nightShift = createDefaultUserData();
@@ -108,8 +108,8 @@ const nightShiftRest = resolveMapEventInteraction(nightShift, 'rest', {
   maxHealth: 200,
   restRecoveryBonus: 8
 });
-assert.equal(nightShiftRest.recovery.amount, 12);
-assert.equal(nightShift.health, 112);
+assert.equal(nightShiftRest.recovery.amount, 14);
+assert.equal(nightShift.health, 114);
 
 const nextDay = createDefaultUserData();
 nextDay.health = 50;
@@ -160,6 +160,7 @@ legacyPending.mapState.pendingEvent = {
 normalizeUserData(legacyPending);
 assert.equal(legacyPending.mapState.pendingEvent.event.message, '旧版回声还在。');
 assert.equal(legacyPending.mapState.pendingEvent.event.title, '');
+assert.equal(parseMapEventChoice('#钓鱼事件', legacyPending.mapState.pendingEvent.event), '');
 assert.ok(formatMapEventInteraction(legacyPending.mapState.pendingEvent.event, 5, { includeMessage: true }).includes('旧版回声还在。'));
 assert.equal(parseMapEventChoice('#钓鱼事件 追随回声', legacyPending.mapState.pendingEvent.event), 'follow');
 
