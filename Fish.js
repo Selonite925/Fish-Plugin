@@ -249,6 +249,7 @@ import {
   parseRodIndex
 } from './lib/command-parsers.js';
 import { FISH_COMMAND_RULES } from './lib/command-rules.js';
+import { getNoticePage } from './lib/update-notices.js';
 import {
   getActiveSeason,
   getHistoricalSeasons,
@@ -335,6 +336,7 @@ const HELP_GROUPS = [
     list: [
       { title: '#钓鱼', desc: '手动抛一竿，按当前鱼竿、鱼饵、彩蛋和鱼汛结算。' },
       { title: '#钓鱼极速版', desc: '一次结算当前可用次数，并汇总本轮结果。' },
+      { title: '#钓鱼公告', desc: '查看最近几次更新。发 #钓鱼公告 2 看更早的改动。' },
       { title: '#今日鱼获 / #查看鱼获 @某人', desc: '查看自己或别人的当日鱼获记录。' },
       { title: '#钓鱼图鉴 / #钓鱼排行 / #每周钓鱼榜 / #每月钓鱼榜', desc: '看收藏、总排行、本周排行和本月排行。' },
       { title: '#地图 / #地图 深海裂谷 / #地图 鱼塘', desc: '查看或切换钓点。深海需要鱼蛋航费和生命值，生命归零后当天无法继续下潜。' },
@@ -3231,6 +3233,32 @@ export class fishing extends plugin {
       sections: buildHelpGridSections(HELP_GROUPS),
       footer: ''
     }, HELP_TEXT);
+  }
+
+  async showFishingNotices(e) {
+    const input = e.msg.replace(/^#钓鱼(?:公告|更新公告|更新日志)/, '').trim();
+    const { error, page, total, items } = await getNoticePage(input);
+    if (error) return this.reply(error);
+
+    const groups = [];
+    for (const { date, title, desc } of items) {
+      const group = date.slice(0, 4) + ' 年';
+      if (groups.at(-1)?.group !== group) groups.push({ group, list: [] });
+      groups.at(-1).list.push({
+        badge: date.slice(5).replace('-', '/'), title, desc, fullWidth: true
+      });
+    }
+    const title = '钓鱼公告';
+    const subtitle = `第 ${page} / ${total} 页　·　以下为当时的改动，现行规则请看 #钓鱼帮助`;
+    const footer = [
+      page > 1 && `上一页  #钓鱼公告 ${page - 1}`,
+      page < total && `更早的更新  #钓鱼公告 ${page + 1}`
+    ].filter(Boolean).join('　｜　');
+    const text = items.map(item => `${item.date}  ${item.title}\n${item.desc}`);
+    await replyWithPanel(this, {
+      key: `fishing-notices-${page}`, title, subtitle, footer, cardClass: 'panel-grid-surface notice-board',
+      sections: buildCardGridSections(applyGroupThemes(groups, ['lake', 'sky']))
+    }, [title, subtitle, ...text, footer].filter(Boolean).join('\n\n'));
   }
 
   async handleHealthPotionCommand(e) {
