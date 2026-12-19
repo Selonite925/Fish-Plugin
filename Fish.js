@@ -143,7 +143,7 @@ import {
   parseFishingStoryChoice,
   sendFishingStoryMessage
 } from './lib/fishing-interactions.js';
-import { formatAchievementList, getAchievementCatchRateBonus, getAchievementDailyCastBonus, getCollectionStats, scanAchievements } from './lib/achievements.js';
+import { formatAchievementList, getAchievementCatchRateBonus, getAchievementDailyCastBonus, getCollectedNames, getCollectionStats, scanAchievements } from './lib/achievements.js';
 import {
   beginFishingCast, ensureDailySignal, getSignalProgress, recordSignalHit,
   selectSignalFish, SIGNAL_RUN_CASTS, SIGNAL_RUN_RATE
@@ -250,6 +250,7 @@ import {
 } from './lib/command-parsers.js';
 import { FISH_COMMAND_RULES } from './lib/command-rules.js';
 import { getNoticePage } from './lib/update-notices.js';
+import { actExpedition, describeExpedition, expeditionLog, finishExpedition } from './lib/expedition.js';
 import {
   getActiveSeason,
   getHistoricalSeasons,
@@ -260,6 +261,7 @@ import {
   SEASON_FLOATS,
   SEASON_CATALOG,
   unlockSeasonFloats,
+  settleActiveSeasonRewards,
   recordSeasonalFishCatch
 } from './lib/seasonal-fish.js';
 import {
@@ -341,6 +343,7 @@ const HELP_GROUPS = [
       { title: '#钓鱼图鉴 / #钓鱼排行 / #每周钓鱼榜 / #每月钓鱼榜', desc: '看收藏、总排行、本周排行和本月排行。' },
       { title: '#地图 / #地图 深海裂谷 / #地图 鱼塘', desc: '查看或切换钓点。深海需要鱼蛋航费和生命值，生命归零后当天无法继续下潜。' },
       { title: '#钓鱼事件 1 / 2 / 3', desc: '查看待处理事件并选择行动。手动钓鱼才会触发随机剧情。' },
+      { title: '#深海远征', desc: '进入深海裂谷后每天可出航一次。走十层岔路找鱼王，也能提前返航。' },
       { title: '#深海保底 / #深海保底 1 / #深海保底 放生 1', desc: '拥有血条保底时，次日可按鱼蛋价值的 1.5 倍收回逃脱鱼，或选择放生。' },
       { title: '#赛季鱼 / #历史赛季鱼', desc: '查看当前和历史赛季图鉴。未开始的赛季不会展示。' },
       { title: '#鱼王榜 / #空军榜', desc: '看鱼缸综合质量和今日空军情况。' }
@@ -1745,6 +1748,7 @@ export class fishing extends plugin {
       const userData = data[userId];
       normalizeUserData(userData);
       let settlementCoins = 0;
+      finishExpedition(userData, '日切自动返航');
       for (const fish of userData.today?.fish || []) {
         if (!canSellFish(fish)) continue;
         const alreadyInTank = userData.fishTank.some(item => isSameFish(item, fish));
@@ -2523,6 +2527,7 @@ export class fishing extends plugin {
       normalizeUserData(userData);
       const mapState = ensureMapState(userData);
       if (mapState.current !== 'abyss') continue;
+      finishExpedition(userData, '深海返航');
       returned.push({
         userId: String(userId),
         groupId: String(mapState.lastGroupId || '').trim(),
@@ -3420,6 +3425,61 @@ export class fishing extends plugin {
     await this.reply(resultLines.join('\n'));
   }
 
+  async handleExpedition(e) {
+    const { userId, text: display } = getUserDisplay(e);
+    const action = e.msg.replace(/^#(?:深海)?远征/, '').trim();
+    if (!await this.acquireFishingLock(userId, display)) return;
+    try {
+      const data = this.loadData();
+      const user = this.getOrCreateUser(data, userId);
+      const day = getFishingDayKey(this.config);
+      const hp = this.getUserHealthState(user, e.group_id);
+      const active = Boolean(user.expedition?.run);
+      if (action === '记录') return this.reply(`${display}\n${expeditionLog(user)}`);
+      if (action === '帮助' || (!active && (!action || action === '状态'))) {
+        const status = active ? '正在远征，发 #远征 继续' : user.expedition?.day === day
+          ? '今天已出航，明天再来' : getCurrentMapId(user) === 'abyss'
+            ? '已到裂谷，发 #远征 开始 出航' : `先发 #地图 深海裂谷，入海航费 ${DEEP_SEA_TRAVEL_COST} 鱼蛋`;
+        const rules = [
+          '每天一次，共十层。与深海共用生命，不扣钓鱼次数和鱼饵。每走一层都要消耗生命。',
+          '发 #远征 1 或 #远征 2 选路。船上有两份干粮，发 #远征 补给 恢复 30 点生命。遗物只在本航程生效。',
+          '发 #远征 返航 带走全部货物，日切也会自动结算。生命耗尽只保留一半，鱼王与结局记在 #远征 记录。'
+        ];
+        const log = expeditionLog(user);
+        const title = '深海远征 · 失踪的邮船';
+        const subtitle = `${status} ｜ ${this.formatHealthText(hp)}`;
+        const list = [
+          { title: '出航', desc: rules[0] }, { title: '岔路与补给', desc: rules[1] },
+          { title: '返航', desc: rules[2] }, { title: '航海志', desc: log }
+        ].map(item => ({ ...item, fullWidth: true }));
+        await replyWithPanel(this, {
+          key: `expedition-${userId}`, title, subtitle,
+          sections: buildCardGridSections([{ group: '裂谷航线', list }]),
+          footer: '发 #远征 开始 出航，发 #远征 重看当前场景。'
+        }, [display, title, subtitle, ...rules, log, '发 #远征 开始 出航，发 #远征 重看当前场景。'].join('\n'));
+        return;
+      }
+      const lines = [display];
+      if (action && action !== '状态') {
+        const messageId = e.message_id ? String(e.message_id) : '';
+        if (messageId && user.expedition?.actions?.includes(messageId)) {
+          lines.push(active ? '这条指令已经处理过了。' : expeditionLog(user));
+        } else {
+          this.rememberMapActivityContext(user, e, display);
+          lines.push(actExpedition(user, action, { day, rod: getEquippedRod(user), egg: getEasterEggEffects(user) }));
+          if (messageId && (active || user.expedition?.run)) {
+            user.expedition.actions = [...(user.expedition.actions || []), messageId].slice(-24);
+          }
+          saveFishData(data);
+        }
+      }
+      if (user.expedition?.run) lines.push(describeExpedition(user));
+      await this.reply(lines.join('\n'));
+    } finally {
+      this.releaseFishingLock(userId);
+    }
+  }
+
   async handleMapCommand(e) {
     const raw = String(e.msg || '').replace(/^#地图\s*/u, '').trim();
     if (raw) {
@@ -3506,7 +3566,7 @@ export class fishing extends plugin {
       this.formatHealthText(health),
       `深海经验：${deepInfluence.label}`,
       '',
-      '切换：#地图 深海裂谷 / #地图 鱼塘'
+      '切换：#地图 深海裂谷 / #地图 鱼塘　探索：#深海远征'
     ].join('\n');
     saveFishData(data);
     await replyWithPanel(this, {
@@ -3514,7 +3574,7 @@ export class fishing extends plugin {
       title: '钓鱼地图',
       subtitle: `当前航线：${current.name}`,
       sections,
-      footer: '前往深海裂谷：#地图 深海裂谷；返回岸边：#地图 鱼塘'
+      footer: '前往深海裂谷：#地图 深海裂谷　探索：#深海远征　返回岸边：#地图 鱼塘'
     }, fallback);
   }
 
@@ -3523,6 +3583,7 @@ export class fishing extends plugin {
     const data = this.loadData();
     const { userId, text: userDisplay } = getUserDisplay(e);
     const userData = this.getOrCreateUser(data, userId);
+    if (userData.expedition?.run) return this.reply('远征途中不能换地图。发 #远征 返航 先带回战利品。');
     this.rememberMapActivityContext(userData, e, userDisplay);
     const raw = String(keyword || '').trim();
     const mapId = /^(?:深海|深海裂谷|裂谷|abyss|deep(?:\s*sea)?)$/i.test(raw)
@@ -4088,7 +4149,7 @@ export class fishing extends plugin {
   recordFastAchievementUnlocks(summary, unlocked) {
     for (const item of unlocked || []) {
       if (item.newlyUnlocked) summary.achievements.add(`解锁 ${item.name}`);
-      if (item.rewardDelivered) summary.achievements.add(`奖励 ${item.rewardText}`);
+      if (item.rewardDelivered) summary.achievements.add(`${item.name} · ${item.rewardText}`);
     }
   }
 
@@ -4118,13 +4179,7 @@ export class fishing extends plugin {
   buildCollectionPanel(userData) {
     const mapContext = this.getUserMapContext(userData);
     const visibleRarities = getVisibleCollectionRarities();
-    const visibleRaritySet = new Set(visibleRarities);
-    const collectedNames = new Set((userData.allTimeFish || [])
-      .filter(fish => visibleRaritySet.has(fish.rarity))
-      .map(fish => fish.name));
-    for (const name of getOwnedEasterEggCollection(userData)) {
-      collectedNames.add(name);
-    }
+    const collectedNames = getCollectedNames(userData, mapContext.id);
     const collectionFishTypes = {};
     for (const rarity of visibleRarities) {
       collectionFishTypes[rarity] = ((mapContext.fishTypes || this.fishTypes)[rarity] || [])
@@ -4134,7 +4189,7 @@ export class fishing extends plugin {
     const totalSpecies = visibleRarities.reduce((sum, rarity) => sum + (collectionFishTypes[rarity] || []).length, 0);
     const collectedCount = [...collectedNames].filter(name => visibleSpeciesNames.has(name)).length;
     const progress = totalSpecies === 0 ? 0 : ((collectedCount / totalSpecies) * 100).toFixed(1);
-    const stats = getCollectionStats(userData, collectionFishTypes, visibleRarities);
+    const stats = getCollectionStats(userData, collectionFishTypes, visibleRarities, collectedNames);
     const sections = [];
 
     for (const rarity of visibleRarities) {
@@ -4247,7 +4302,7 @@ export class fishing extends plugin {
       season.description,
       `收集进度：${progress.ownedCount}/${progress.totalCount}（${progress.progress.toFixed(1)}%）`,
       `永久浮漂「${SEASON_FLOATS[season.id].name}」${userData.seasonFloats?.includes(season.id) ? '已入藏' : '集齐后解锁'}，发送 #浮漂 查看`,
-      ...(progress.completionReward ? [`赛季潮约：${progress.rewardClaimed ? '已领取免费祈愿' : progress.ownedCount === progress.totalCount ? '已达成，免费祈愿已发放' : '集齐本赛季限定鱼可领1次免费祈愿'}`] : []),
+      ...(progress.completionReward ? [`赛季潮约：${progress.rewardClaimed ? '已领取免费祈愿' : progress.ownedCount === progress.totalCount ? '已达成，待结算' : '集齐本赛季限定鱼可领1次免费祈愿'}`] : []),
       ''
     ];
 
@@ -4682,6 +4737,7 @@ export class fishing extends plugin {
       const initialBait = structuredClone(baitData[userId]);
       const initialLost = structuredClone(lostItems[e.group_id]);
       const userData = this.getOrCreateUser(data, userId);
+      if (userData.expedition?.run) return this.reply('正在远征，极速版不会替你选路。发 #远征 继续，或发 #远征 返航。');
       this.rememberMapActivityContext(userData, e, userDisplay);
       const mapContext = this.getUserMapContext(userData);
       let rod = getDeepSeaRodAttributes(getEquippedRod(userData), mapContext);
@@ -4935,6 +4991,7 @@ export class fishing extends plugin {
     try {
       const data = this.loadData();
       const userData = this.getOrCreateUser(data, userId);
+      if (userData.expedition?.run) return this.reply('正在远征，发 #远征 继续，或发 #远征 返航 后再抛竿。');
       this.rememberMapActivityContext(userData, e, userDisplay);
       const initialMapContext = this.getUserMapContext(userData);
       const equippedRod = getEquippedRod(userData);
@@ -5178,7 +5235,10 @@ export class fishing extends plugin {
     return `\n[钓鱼成就] ${unlocked.map(item => {
       const tags = [];
       if (item.newlyUnlocked) tags.push(`解锁 ${item.name}`);
-      if (item.rewardDelivered) tags.push(`奖励 ${item.rewardText}`);
+      if (item.rewardDelivered) {
+        const label = item.newlyUnlocked ? '奖励' : `补发「${item.name}」`;
+        tags.push(`${label} ${item.rewardText}`);
+      }
       return tags.join('，');
     }).join('；')}`;
   }
@@ -5602,8 +5662,11 @@ export class fishing extends plugin {
       await this.reply('你还没有任何钓鱼记录，先去甩一竿吧。');
       return;
     }
-    normalizeUserData(userData);
+    const unlocked = this.refreshAchievements(data, userId);
     const result = this.buildCollectionPanel(userData);
+    const rewards = this.formatAchievementUnlocks(unlocked);
+    result.panel.footer += rewards;
+    result.fallback += rewards;
     await replyWithPanel(this, result.panel, result.fallback);
   }
 
@@ -5688,7 +5751,12 @@ export class fishing extends plugin {
     const userId = String(e.user_id);
     const userData = this.getOrCreateUser(data, userId);
     const todayKey = getFishingDayKey(this.config);
+    const draws = settleActiveSeasonRewards(userData, todayKey, this.fishTypes);
     const result = this.buildSeasonalFishPanel(userData, todayKey);
+    if (draws) {
+      result.panel.footer += ` ｜ 补发免费祈愿 ×${draws}`;
+      result.fallback += `\n补发免费祈愿 ×${draws}`;
+    }
     saveFishData(data);
     await replyWithPanel(this, result.panel, result.fallback);
   }
@@ -7791,16 +7859,22 @@ async checkEasterEggCollection(e) {
 async showAchievements(e) {
     const data = this.loadData();
     const userData = this.getOrCreateUser(data, String(e.user_id));
+    const draws = settleActiveSeasonRewards(userData, getFishingDayKey(this.config), this.fishTypes);
     const unlocked = scanAchievements(userData, this.fishTypes);
     userData.achievementCatchRateBonus = getAchievementCatchRateBonus(userData);
     userData.achievementDailyCastBonus = getAchievementDailyCastBonus(userData);
     saveFishData(data);
-    const list = formatAchievementList(userData);
+    const receipts = new Map(unlocked.filter(item => item.rewardDelivered)
+      .map(item => [item.id, item.newlyUnlocked ? '本次发放' : '本次补发']));
+    const list = formatAchievementList(userData).map(item => ({
+      ...item,
+      rewardLabel: receipts.get(item.id) || (item.unlocked ? '此前已领' : '奖励')
+    }));
     const newlyUnlockedCount = unlocked.filter(item => item.newlyUnlocked).length;
     const deliveredRewardCount = unlocked.filter(item => item.rewardDelivered).length;
-    const settlementText = unlocked.length
+    const settlementText = (unlocked.length
       ? `本次结算：新点亮 ${newlyUnlockedCount} 项，奖励发放 ${deliveredRewardCount} 项（已自动入账）`
-      : '继续钓鱼、售鱼和升级鱼缸，可以点亮更多成就。';
+      : '本次没有待发的成就奖励。') + (draws ? ` 补发赛季免费祈愿 ×${draws}。` : '');
 
     const sections = buildCardGridSections([{
       group: '成就列表',
@@ -7808,14 +7882,14 @@ async showAchievements(e) {
         badge: item.unlocked ? '达成' : '未解',
         title: item.name,
         desc: item.description,
-        meta: `奖励：${item.rewardText}`,
+        meta: `${item.rewardLabel}：${item.rewardText}`,
         progress: item.progress,
         tone: item.unlocked ? 'achievement-done' : 'achievement-pending'
       }))
     }], { badgePrefix: '成' });
     const fallback = [
       '钓鱼成就',
-      ...list.map(item => `${item.unlocked ? '已点亮' : '未完成'} | ${item.name} | ${item.description}${item.progress ? ` | 进度 ${item.progress.label}` : ''} | 奖励 ${item.rewardText}`),
+      ...list.map(item => `${item.unlocked ? '已点亮' : '未完成'} | ${item.name} | ${item.description}${item.progress ? ` | 进度 ${item.progress.label}` : ''} | ${item.rewardLabel} ${item.rewardText}`),
       '',
       settlementText
     ].join('\n');

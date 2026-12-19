@@ -37,6 +37,9 @@ assertRoute('#渔港捐蛋 2000', 'donateHarborCoins');
 assertRoute('#渔港捐鱼 1', 'donateHarborFish');
 assertRoute('#渔港捐鱼 虹鳟2', 'donateHarborFish');
 assertRoute('#地图', 'handleMapCommand');
+for (const command of ['#深海远征', '#深海远征 开始', '#远征1', '#远征 2', '#远征 补给', '#远征 记录', '#远征 返航']) {
+  assertRoute(command, 'handleExpedition');
+}
 assertRoute('#钓鱼公告', 'showFishingNotices');
 assertRoute('#钓鱼公告2', 'showFishingNotices');
 assertRoute('#钓鱼更新公告 2', 'showFishingNotices');

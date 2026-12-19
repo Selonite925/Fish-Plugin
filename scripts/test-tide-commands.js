@@ -36,10 +36,10 @@ try {
     config: { dailyLimit: 5 }, fishTypes,
     reply: async message => { messages.push(message); return { message_id: String(messages.length) }; }
   });
-  async function send(msg) {
+  async function send(msg, messageId) {
     const rule = FISH_COMMAND_RULES.find(item => new RegExp(item.reg).test(msg));
     const index = messages.length;
-    await game[rule.fnc]({ user_id: 'test', msg });
+    await game[rule.fnc]({ user_id: 'test', msg, message_id: messageId });
     return messages.slice(index).join('\n');
   }
   const player = createDefaultUserData();
@@ -99,6 +99,41 @@ try {
   assert.equal(switched.today.count, 0);
   assert.equal(switched.total, 0);
   assert.equal(switched.equippedRod, 'quick');
+  const test = loadFishData().test;
+  test.coins = 1500;
+  test.total = 30;
+  test.achievements.common_master = { unlocked: true, rewardClaimed: false };
+  saveFishData({ ...loadFishData(), test });
+  assert.match(await send('#钓鱼图鉴'), /补发「常见鱼学家」/);
+  const paid = loadFishData().test.coins;
+  assert.doesNotMatch(await send('#钓鱼图鉴'), /补发/);
+  assert.match(await send('#钓鱼成就'), /常见鱼学家.*此前已领 160鱼蛋/);
+  assert.equal(loadFishData().test.coins, paid);
+  const legacy = createDefaultUserData();
+  legacy.achievements.uncommon_master = { unlocked: true, rewardClaimed: false };
+  saveFishData({ ...loadFishData(), legacy });
+  await game.showAchievements({ user_id: 'legacy', msg: '#钓鱼成就' });
+  assert.match(messages.at(-1), /水色辨识家.*本次补发 260鱼蛋/);
+  await game.showAchievements({ user_id: 'legacy', msg: '#钓鱼成就' });
+  assert.match(messages.at(-1), /水色辨识家.*此前已领 260鱼蛋/);
+  assert.equal(loadFishData().legacy.coins, 260);
+  assert.match(await send('#深海远征 开始'), /请先发 #地图/);
+  await send('#地图 深海裂谷');
+  assert.match(await send('#远征 开始'), /第 1\/10 层/);
+  assert.match(await send('#远征'), /①.*②/);
+  assert.match(await send('#钓鱼极速版'), /正在远征/);
+  assert.match(await send('#钓鱼'), /正在远征/);
+  assert.match(await send('#返回鱼塘'), /远征途中/);
+  assert.match(await send('#远征 1', 'exp-choice-1'), /第 2\/10 层/);
+  assert.match(await send('#远征 1', 'exp-choice-1'), /第 2\/10 层/);
+  const voyage = loadFishData().test;
+  assert.equal(voyage.coins, paid - 1000);
+  assert.equal(voyage.today.count, test.today.count);
+  time += 86400000;
+  assert.match(await send('#远征 记录'), /日切自动返航/);
+  await send('#远征 返航');
+  assert.equal(loadFishData().test.coins, voyage.coins + voyage.expedition.run.coins);
+  assert.equal(loadFishData().test.expedition.run, null);
   console.log('Isolated manual, fast, rerun, float and daily reset commands ok');
 } finally {
   Math.random = originalRandom;

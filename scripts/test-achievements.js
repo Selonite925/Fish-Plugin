@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 
 import { formatAchievementList, getAchievementProgress, scanAchievements } from '../lib/achievements.js';
 import { ACHIEVEMENT_DEFS } from '../lib/constants.js';
-import { createDefaultUserData } from '../lib/user.js';
+import { createDefaultUserData, addFishHistory, normalizeUserData } from '../lib/user.js';
+import { getSeasonalFishList, settleActiveSeasonRewards } from '../lib/seasonal-fish.js';
 import { fishTypes } from '../fishdata/fishpool.js';
 
 function markOtherAchievementsClaimed(userData, achievementId) {
@@ -147,4 +148,52 @@ assert.equal(JSON.stringify({
   baitInventory: advancedUser.baitInventory
 }), advancedBalances);
 
+// Receipts are authoritative even when history no longer meets the condition.
+for (const prior of [true, { rewardClaimed: true }, { unlocked: true, rewardClaimedAt: 12 },
+  { completed: true, rewardClaimed: 1 }]) {
+  const old = createDefaultUserData();
+  old.achievements.common_master = prior;
+  normalizeUserData(old);
+  assert.deepEqual(scanAchievements(old, fishTypes), []);
+  assert.equal(old.achievements.common_master.unlocked, true);
+  assert.equal(old.coins + old.tickets, 0);
+}
+const legacy = createDefaultUserData();
+legacy.achievements.common_master = { completed: true, rewardClaimed: false };
+legacy.achievements.encyclopedia_apprentice = { unlocked: true, rewardClaimed: true };
+normalizeUserData(legacy);
+assert.equal(legacy.achievementCatchRateBonus, 0.01);
+assert.equal(scanAchievements(legacy, fishTypes)[0].newlyUnlocked, false);
+assert.equal(legacy.coins, 160);
+assert.equal(legacy.tickets, 1);
+assert.deepEqual(scanAchievements(structuredClone(legacy), fishTypes), []);
+
+const oldBook = createDefaultUserData();
+markOtherAchievementsClaimed(oldBook, 'encyclopedia_complete');
+oldBook.mapState.discoveries.pond = Object.values(fishTypes).flat()
+  .filter(fish => !fish.seasonal).map(fish => fish.name);
+oldBook.easterEggCollection = [oldBook.mapState.discoveries.pond.pop()];
+assert.equal(scanAchievements(oldBook, fishTypes)[0].id, 'encyclopedia_complete');
+assert.equal(oldBook.coins, 1200);
+assert.equal(oldBook.tickets, 5);
+assert.equal(oldBook.baitInventory.dragon_bait, 3);
+assert.deepEqual(scanAchievements(oldBook, fishTypes), []);
+
+const capped = createDefaultUserData();
+markOtherAchievementsClaimed(capped, 'common_master');
+capped.allTimeFish = toHistory('common', permanentCommon);
+while (capped.allTimeFish.length < 5000) capped.allTimeFish.push(capped.allTimeFish[1]);
+addFishHistory(capped, { name: permanentCommon[1].name, rarity: 'common' });
+assert.equal(capped.allTimeFish.length, 5000);
+assert.equal(scanAchievements(capped, fishTypes)[0].id, 'common_master');
+
+const season = 'winter_festival_2026';
+const winter = createDefaultUserData();
+winter.seasonalCollections[season] = getSeasonalFishList(fishTypes, season).map(fish => fish.name);
+const expired = structuredClone(winter);
+assert.equal(settleActiveSeasonRewards(winter, '2026-12-19'), 1);
+assert.equal(settleActiveSeasonRewards(winter, '2026-12-19'), 0);
+assert.equal(winter.lotteryFreeDraws, 1);
+assert.equal(settleActiveSeasonRewards(expired, '2027-01-01'), 0);
+assert.ok(expired.seasonFloats.includes(season));
 console.log('achievement unlocks and one-time rewards ok');
